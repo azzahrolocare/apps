@@ -340,25 +340,48 @@
       display: block;
     }
 
-    /* Mode Print */
+    /* Mode Print Presisi Ukuran CR80 (85.6mm x 54mm) & Paksa Warna Background Tercetak */
     @media print {
-      body * {
-        visibility: hidden;
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        color-adjust: exact !important;
       }
-      #printArea, #printArea * {
-        visibility: visible;
+      html, body {
+        width: 85.6mm !important;
+        height: 54mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        overflow: hidden !important;
+      }
+      header, main > section:first-child {
+        display: none !important;
+      }
+      main, main > section:last-child, #previewContainer {
+        display: block !important;
+        width: 85.6mm !important;
+        height: 54mm !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        overflow: hidden !important;
       }
       #printArea {
-        position: fixed;
-        left: 0;
-        top: 0;
-        width: 85.6mm;
-        height: 54mm;
-        margin: 0;
-        padding: 0;
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 856px !important;
+        height: 540px !important;
+        margin: 0 !important;
+        padding: 0 !important;
         box-shadow: none !important;
-        transform: scale(0.378) !important;
+        transform: scale(0.377952756) !important;
         transform-origin: top left !important;
+        z-index: 99999 !important;
       }
       @page {
         size: 85.6mm 54mm;
@@ -384,7 +407,7 @@
           <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
           <span>Unduh PNG (HD)</span>
         </button>
-        <button onclick="window.print()" class="bg-white/15 hover:bg-white/25 text-white font-semibold px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 transition cursor-pointer whitespace-nowrap">
+        <button onclick="printCard()" class="bg-white/15 hover:bg-white/25 text-white font-semibold px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 transition cursor-pointer whitespace-nowrap">
           <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z"/></svg>
           <span>Cetak Kartu</span>
         </button>
@@ -1320,6 +1343,15 @@
         btn.disabled = false;
       }
     }
+
+    async function printCard() {
+      await document.fonts.ready;
+      window.print();
+    }
+
+    window.addEventListener('afterprint', () => {
+      fitCardPreview();
+    });
 
     window.addEventListener('resize', fitCardPreview);
     window.addEventListener('DOMContentLoaded', () => {
