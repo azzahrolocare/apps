@@ -875,7 +875,13 @@
                 setStatus("ready", settings.scanMode === "auto" ? "Arahkan ke soal (~0.45s)" : "Siap scan manual");
                 startMonitoringLoop();
             } catch (err) {
-                const msg = String(err?.message || err || "Izin kamera ditolak");
+                const name = String(err?.name || "");
+                let hint = "";
+                if (!window.isSecureContext) hint = "Halaman ini tidak aman (bukan HTTPS/localhost), jadi browser memblokir kamera. Buka lewat HTTPS atau localhost. ";
+                else if (name === "NotAllowedError" || name === "SecurityError") hint = "Izin kamera ditolak. Ketuk ikon gembok di address bar > Izin > Kamera > Izinkan, lalu muat ulang. ";
+                else if (name === "NotFoundError" || name === "OverconstrainedError") hint = "Kamera tidak ditemukan di perangkat ini. ";
+                else if (name === "NotReadableError") hint = "Kamera sedang dipakai aplikasi lain. Tutup aplikasi itu lalu coba lagi. ";
+                const msg = hint + String(name ? name + ": " : "") + String(err?.message || err || "Izin kamera ditolak");
                 setStatus("error", "Kamera tidak aktif");
                 if (els.cameraFallbackCard) {
                     els.cameraFallbackCard.classList.remove("hidden");
