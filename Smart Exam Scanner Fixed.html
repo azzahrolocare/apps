@@ -1,0 +1,1857 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Smart Exam Scanner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        html, body {
+            font-family: 'Inter', sans-serif;
+            background-color: #09090b;
+            color: #fafafa;
+            height: 100dvh;
+            width: 100vw;
+            overflow: hidden;
+            overscroll-behavior: none;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Dukungan safe-area notch & home-bar layar HP */
+        .pt-safe {
+            padding-top: max(0.85rem, env(safe-area-inset-top));
+        }
+
+        .pb-safe {
+            padding-bottom: max(1.1rem, env(safe-area-inset-bottom));
+        }
+
+        /* Animasi garis laser pemindai */
+        @keyframes scanLineMove {
+            0% {
+                top: 6%;
+                opacity: 0;
+            }
+            15% {
+                opacity: 1;
+            }
+            85% {
+                opacity: 1;
+            }
+            100% {
+                top: 94%;
+                opacity: 0;
+            }
+        }
+
+        .scanner-laser {
+            position: absolute;
+            left: 3%;
+            right: 3%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, #10b981, #34d399, #10b981, transparent);
+            box-shadow: 0 0 12px 2px rgba(16, 185, 129, 0.75);
+            animation: scanLineMove 1.4s ease-in-out infinite;
+        }
+
+        /* Panel kaca gelap */
+        .glass-panel {
+            background: rgba(18, 18, 22, 0.85);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Scrollbar tipis untuk daftar jawaban & penjelasan */
+        .custom-scroll::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.03);
+        }
+
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-[100dvh] overflow-hidden bg-zinc-950">
+
+    <!-- Container Utama Mobile-Only -->
+    <main id="mobileAppShell" class="relative w-full h-full max-w-[480px] mx-auto overflow-hidden bg-zinc-950 shadow-2xl">
+
+        <!-- Video Kamera Utama -->
+        <video id="cameraFeed" class="absolute inset-0 w-full h-full object-cover" autoplay playsinline muted></video>
+
+        <!-- Canvas Tersembunyi untuk Deteksi Stabilitas/Perubahan & Crop Soal -->
+        <canvas id="motionCanvas" class="hidden"></canvas>
+        <canvas id="captureCanvas" class="hidden"></canvas>
+
+        <!-- Overlay Gelap & Bingkai Viewfinder CBT -->
+        <div id="viewfinderOverlay" class="absolute inset-0 pointer-events-none flex flex-col justify-between z-10">
+            <!-- Mask Atas -->
+            <div class="w-full flex-[0.8] bg-black/65 transition-colors duration-200"></div>
+
+            <!-- Baris Tengah -->
+            <div class="w-full flex items-center justify-center">
+                <div class="h-full flex-1 bg-black/65 self-stretch"></div>
+
+                <!-- Kotak Bidik Utama -->
+                <div id="viewfinderBox" class="relative w-[92%] h-[36dvh] min-h-[210px] max-h-[300px] rounded-2xl transition-all duration-200 pointer-events-auto cursor-pointer">
+                    <!-- Sudut Bingkai -->
+                    <div id="cornerTL" class="absolute -top-0.5 -left-0.5 w-7 h-7 border-t-4 border-l-4 border-white/80 rounded-tl-2xl transition-colors duration-200"></div>
+                    <div id="cornerTR" class="absolute -top-0.5 -right-0.5 w-7 h-7 border-t-4 border-r-4 border-white/80 rounded-tr-2xl transition-colors duration-200"></div>
+                    <div id="cornerBL" class="absolute -bottom-0.5 -left-0.5 w-7 h-7 border-b-4 border-l-4 border-white/80 rounded-bl-2xl transition-colors duration-200"></div>
+                    <div id="cornerBR" class="absolute -bottom-0.5 -right-0.5 w-7 h-7 border-b-4 border-r-4 border-white/80 rounded-br-2xl transition-colors duration-200"></div>
+
+                    <!-- Garis Tepi Tipis -->
+                    <div class="absolute inset-0 border border-white/15 rounded-2xl"></div>
+
+                    <!-- Panduan Posisi Nomor Soal CBT ("NO. X DARI Y") -->
+                    <div class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md border border-dashed border-amber-400/80 bg-amber-500/15 pointer-events-none flex items-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                        <span class="text-[9px] font-bold tracking-wider text-amber-300 uppercase">NO. X DARI Y</span>
+                    </div>
+
+                    <!-- Panduan Area Soal & Opsi -->
+                    <div class="absolute inset-x-3.5 top-10 bottom-3.5 rounded-xl border border-dashed border-white/20 pointer-events-none flex items-end justify-end p-1.5">
+                        <span class="text-[9px] font-medium text-white/45 tracking-wide">Soal &amp; Opsi A–E</span>
+                    </div>
+
+                    <!-- Garis Laser Pemindai -->
+                    <div id="laserLine" class="scanner-laser hidden"></div>
+
+                    <!-- Bar Stabilitas ~0.45 Detik -->
+                    <div class="absolute top-1 left-3 right-3 h-1 bg-white/15 rounded-full overflow-hidden">
+                        <div id="stabilityBar" class="h-full w-0 bg-emerald-400 rounded-full transition-all duration-100 ease-linear"></div>
+                    </div>
+
+                    <!-- Pill Status Real-Time -->
+                    <div class="absolute -bottom-10 left-0 right-0 flex justify-center px-2">
+                        <div id="statusPill" class="glass-panel px-3.5 py-1.5 rounded-full flex items-center gap-2 shadow-lg max-w-full">
+                            <span id="statusDot" class="w-2 h-2 rounded-full bg-zinc-400 shrink-0"></span>
+                            <span id="statusText" class="text-[11px] font-medium tracking-wide text-zinc-200 truncate">Menyiapkan kamera...</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="h-full flex-1 bg-black/65 self-stretch"></div>
+            </div>
+
+            <!-- Mask Bawah -->
+            <div class="w-full flex-[1.35] bg-black/65 transition-colors duration-200"></div>
+        </div>
+
+        <!-- Header Kontrol Atas -->
+        <header class="absolute top-0 left-0 right-0 z-20 px-3.5 pt-safe pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/85 via-black/45 to-transparent">
+            <div class="flex items-center gap-2 min-w-0">
+                <div class="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2m10 0h2a2 2 0 012 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10" />
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="text-xs font-bold tracking-tight text-white leading-tight truncate">Exam Scanner</h1>
+                    <p id="modeBadge" class="text-[10px] font-medium text-emerald-400 truncate">Auto-Scan Kilat</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+                <!-- Tombol Rekap Jawaban -->
+                <button id="btnSavedList" type="button" class="glass-panel px-2.5 py-2 rounded-xl text-zinc-200 active:scale-95 transition flex items-center gap-1.5" title="Daftar Jawaban Tersimpan">
+                    <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                    </svg>
+                    <span id="savedCountBadge" class="px-1.5 py-0.5 text-[10px] font-extrabold rounded-md bg-emerald-500 text-zinc-950">0</span>
+                </button>
+
+                <!-- Tombol Flash / Torch -->
+                <button id="btnTorch" type="button" class="hidden glass-panel p-2 rounded-xl text-zinc-200 active:scale-95 transition" title="Lampu Flash">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                    </svg>
+                </button>
+
+                <!-- Tombol Mulai / Ulang Kamera -->
+                <button id="btnRestartCam" type="button" class="glass-panel p-2 rounded-xl text-zinc-200 active:scale-95 transition" title="Mulai / Ulang Kamera">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                </button>
+
+                <!-- Tombol Pengaturan -->
+                <button id="btnSettings" type="button" class="glass-panel p-2 rounded-xl text-zinc-200 active:scale-95 transition" title="Pengaturan">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                </button>
+            </div>
+        </header>
+
+        <!-- Panel Bantuan Kamera Saat Izin Ditolak / Belum Aktif -->
+        <div id="cameraFallbackCard" class="hidden absolute inset-x-4 top-24 z-20 glass-panel bg-zinc-900/95 rounded-2xl p-4 border border-amber-400/30 text-center shadow-xl">
+            <p id="cameraFallbackTitle" class="text-xs font-bold text-amber-300 mb-1">Kamera Belum Aktif</p>
+            <p id="cameraFallbackDesc" class="text-[11px] text-zinc-300 leading-relaxed mb-3">
+                Izinkan akses kamera belakang HP di browser lalu ketuk tombol di bawah untuk memulai.
+            </p>
+            <button id="btnStartCameraFallback" type="button" class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 active:bg-emerald-400 text-zinc-950 font-bold text-xs transition">
+                Aktifkan Kamera Belakang
+            </button>
+            <button id="btnUploadImage" type="button" class="w-full mt-2 py-2.5 px-4 rounded-xl bg-zinc-700 active:bg-zinc-600 text-zinc-100 font-bold text-xs">
+                Ambil / Pilih Foto Soal
+            </button>
+            <input id="fileUploadInput" type="file" accept="image/*" capture="environment" class="hidden">
+        </div>
+
+        <!-- Kontrol Bawah -->
+        <div id="bottomControls" class="absolute bottom-0 left-0 right-0 z-20 px-4 pb-safe flex flex-col items-center justify-end pointer-events-none">
+            <p id="bottomHint" class="text-[11px] text-zinc-300/90 text-center mb-3 max-w-[300px] drop-shadow">
+                Arahkan bingkai ke soal di laptop. Otomatis scan dalam ~0.45s &amp; lanjut saat soal berganti.
+            </p>
+
+            <!-- Tombol Capture Manual -->
+            <button id="btnManualCapture" type="button" class="hidden pointer-events-auto group relative w-[72px] h-[72px] rounded-full bg-white/15 p-1.5 backdrop-blur-md border border-white/30 shadow-2xl active:scale-90 transition-all duration-150 flex items-center justify-center" aria-label="Capture Soal">
+                <div class="w-full h-full rounded-full bg-white active:bg-emerald-400 transition-colors flex items-center justify-center">
+                    <svg class="w-7 h-7 text-zinc-950" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                </div>
+            </button>
+        </div>
+
+        <!-- Kartu Hasil Jawaban Bawah -->
+        <div id="resultSheet" class="fixed inset-x-0 bottom-0 z-30 max-w-[480px] mx-auto transform translate-y-full transition-transform duration-300 ease-out px-3 pb-safe">
+            <div class="glass-panel rounded-3xl p-4 shadow-2xl border border-white/15 bg-zinc-900/95">
+                <div class="w-9 h-1 bg-zinc-700 rounded-full mx-auto mb-3"></div>
+
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                        <!-- Kotak Huruf Jawaban Besar -->
+                        <div id="answerLetterBox" class="shrink-0 min-w-[76px] h-[76px] px-2.5 rounded-2xl bg-emerald-500/20 border-2 border-emerald-400 flex flex-col items-center justify-center shadow-lg shadow-emerald-500/10">
+                            <span id="resultQuestionTag" class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300/90 mb-0.5">NO. 1</span>
+                            <span id="answerLetter" class="text-4xl font-black text-emerald-400 tracking-tight leading-none">A</span>
+                        </div>
+
+                        <!-- Status & Ringkasan -->
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5 mb-1">
+                                <span id="resultStatusBadge" class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 truncate">
+                                    BARU TERSIMPAN
+                                </span>
+                            </div>
+                            <p id="answerText" class="text-sm font-bold text-white leading-snug line-clamp-2">
+                                Jawaban Terdeteksi
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Penjelasan Singkat (Aktif sesuai mode pengaturan) -->
+                <div id="explanationWrapper" class="hidden mt-3 pt-2.5 border-t border-white/10">
+                    <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">Penjelasan Singkat</span>
+                    <div class="max-h-24 overflow-y-auto custom-scroll pr-1">
+                        <p id="explanationText" class="text-xs text-zinc-200 leading-relaxed"></p>
+                    </div>
+                </div>
+
+                <!-- Tombol Aksi Hasil -->
+                <div class="mt-3.5 flex items-center gap-2">
+                    <button id="btnOpenListFromResult" type="button" class="py-3 px-3.5 rounded-2xl bg-white/10 active:scale-[0.98] text-zinc-100 font-semibold text-xs transition flex items-center justify-center gap-1.5 shrink-0">
+                        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+                        </svg>
+                        Rekap (<span id="resultListCount">0</span>)
+                    </button>
+                    <button id="btnForceRescanCurrent" type="button" class="flex-1 py-3 px-3 rounded-2xl bg-amber-500/20 border border-amber-400/40 active:scale-[0.98] text-amber-200 font-bold text-xs transition flex items-center justify-center gap-1.5">
+                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                        Scan Ulang No. Ini
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Rekap Jawaban Terurut Nomor Soal -->
+        <div id="savedAnswersModal" class="fixed inset-0 z-40 hidden items-end justify-center bg-black/80 backdrop-blur-sm">
+            <div class="w-full max-w-[480px] glass-panel bg-zinc-900 rounded-t-3xl p-4 pb-safe border-t border-white/15 shadow-2xl flex flex-col max-h-[85dvh]">
+                <div class="w-10 h-1 bg-zinc-700 rounded-full mx-auto mb-3"></div>
+                <div class="flex items-center justify-between pb-3 border-b border-white/10">
+                    <div>
+                        <h2 class="text-base font-bold text-white flex items-center gap-2">
+                            Jawaban Tersimpan
+                            <span id="modalTotalBadge" class="px-2 py-0.5 text-[11px] font-extrabold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-400/30">0 Soal</span>
+                        </h2>
+                        <p class="text-[11px] text-zinc-400">Terurut berdasarkan nomor soal &amp; anti-ganda</p>
+                    </div>
+                    <button id="btnCloseSavedModal" type="button" class="p-2 rounded-xl bg-white/5 active:bg-white/15 text-zinc-300 transition">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- Ringkasan Cepat -->
+                <div id="quickSummaryBox" class="hidden mt-3 p-2.5 rounded-2xl bg-zinc-950/80 border border-white/10">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Ringkasan Cepat</span>
+                        <button id="btnCopySummary" type="button" class="text-[11px] font-bold text-emerald-400 active:text-emerald-300 flex items-center gap-1 py-0.5 px-1.5 rounded-lg bg-emerald-500/10">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                            Salin
+                        </button>
+                    </div>
+                    <p id="quickSummaryText" class="text-xs font-mono text-emerald-300 break-words leading-relaxed"></p>
+                </div>
+
+                <!-- Daftar Jawaban -->
+                <div id="savedAnswersList" class="mt-3 flex-1 overflow-y-auto custom-scroll space-y-2 pr-0.5"></div>
+
+                <!-- Footer Rekap -->
+                <div class="mt-3.5 pt-3 border-t border-white/10 flex items-center gap-2">
+                    <button id="btnClearSaved" type="button" class="py-3 px-3.5 rounded-2xl bg-red-500/15 active:bg-red-500/25 border border-red-500/30 text-red-300 font-semibold text-xs transition">
+                        Hapus Semua
+                    </button>
+                    <button id="btnDoneSavedModal" type="button" class="flex-1 py-3 px-4 rounded-2xl bg-emerald-500 active:bg-emerald-400 text-zinc-950 font-bold text-sm transition">
+                        Lanjut Scan
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Pengaturan -->
+        <div id="settingsModal" class="fixed inset-0 z-40 hidden items-end justify-center bg-black/75 backdrop-blur-sm">
+            <div class="w-full max-w-[480px] glass-panel bg-zinc-900 rounded-t-3xl p-5 pb-safe border-t border-white/15 shadow-2xl max-h-[88dvh] overflow-y-auto custom-scroll">
+                <div class="w-10 h-1 bg-zinc-700 rounded-full mx-auto mb-3"></div>
+                <div class="flex items-center justify-between mb-4">
+                    <div>
+                        <h2 class="text-base font-bold text-white">Pengaturan Pemindai</h2>
+                        <p class="text-[11px] text-zinc-400">Mode scan, format jawaban &amp; API key</p>
+                    </div>
+                    <button id="btnCloseSettings" type="button" class="p-2 rounded-xl bg-white/5 active:bg-white/15 text-zinc-300 transition">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                </div>
+
+                <div class="space-y-4">
+                    <!-- 1. Mode Scan -->
+                    <div>
+                        <label class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 block mb-2">1. Mode Pemindaian</label>
+                        <div class="grid grid-cols-1 gap-2">
+                            <button type="button" data-scan-mode="auto" class="scan-mode-option flex items-start gap-3 p-3 rounded-2xl border text-left transition">
+                                <div class="mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 indicator-circle">
+                                    <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 hidden indicator-dot"></div>
+                                </div>
+                                <div>
+                                    <div class="text-xs font-bold text-white">Auto-Scan Kilat (~0.45 Detik)</div>
+                                    <div class="text-[11px] text-zinc-400 mt-0.5">Otomatis memindai saat stabil &amp; mendeteksi pergantian soal di layar laptop.</div>
+                                </div>
+                            </button>
+
+                            <button type="button" data-scan-mode="manual" class="scan-mode-option flex items-start gap-3 p-3 rounded-2xl border text-left transition">
+                                <div class="mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 indicator-circle">
+                                    <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 hidden indicator-dot"></div>
+                                </div>
+                                <div>
+                                    <div class="text-xs font-bold text-white">Manual (Tombol Capture)</div>
+                                    <div class="text-[11px] text-zinc-400 mt-0.5">Memindai saat tombol Capture ditekan atau bingkai diketuk.</div>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 2. Format Jawaban -->
+                    <div>
+                        <label class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 block mb-2">2. Format Jawaban</label>
+                        <div class="grid grid-cols-1 gap-2">
+                            <button type="button" data-answer-format="letter_only" class="answer-format-option flex items-start gap-3 p-3 rounded-2xl border text-left transition">
+                                <div class="mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 indicator-circle">
+                                    <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 hidden indicator-dot"></div>
+                                </div>
+                                <div>
+                                    <div class="text-xs font-bold text-white">Hanya Huruf Jawaban (Super Cepat)</div>
+                                    <div class="text-[11px] text-zinc-400 mt-0.5">Hanya nomor soal, sidik jari soal &amp; huruf jawaban (A/B/C/D/E) agar respons paling cepat.</div>
+                                </div>
+                            </button>
+
+                            <button type="button" data-answer-format="with_explanation" class="answer-format-option flex items-start gap-3 p-3 rounded-2xl border text-left transition">
+                                <div class="mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 indicator-circle">
+                                    <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 hidden indicator-dot"></div>
+                                </div>
+                                <div>
+                                    <div class="text-xs font-bold text-white">Huruf Jawaban + Penjelasan Singkat</div>
+                                    <div class="text-[11px] text-zinc-400 mt-0.5">Menyertakan ringkasan alasan/cara singkat di kartu hasil.</div>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 3. Sensitivitas Pergantian Soal -->
+                    <div>
+                        <label class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 block mb-2">3. Sensitivitas Pergantian Soal</label>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" data-sensitivity="low" class="sensitivity-option py-2.5 px-2 rounded-xl border text-center transition">
+                                <div class="text-xs font-bold text-white">Rendah</div>
+                                <div class="text-[10px] text-zinc-400 mt-0.5">Anti goyang</div>
+                            </button>
+                            <button type="button" data-sensitivity="medium" class="sensitivity-option py-2.5 px-2 rounded-xl border text-center transition">
+                                <div class="text-xs font-bold text-white">Sedang</div>
+                                <div class="text-[10px] text-zinc-400 mt-0.5">Seimbang</div>
+                            </button>
+                            <button type="button" data-sensitivity="high" class="sensitivity-option py-2.5 px-2 rounded-xl border text-center transition">
+                                <div class="text-xs font-bold text-white">Tinggi</div>
+                                <div class="text-[10px] text-zinc-400 mt-0.5">Sangat peka</div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 4. Gemini API Key Lokal -->
+                    <div>
+                        <label for="geminiApiKeyInput" class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 block mb-2">4. Gemini API Key (Cadangan Lokal)</label>
+                        <input
+                            id="geminiApiKeyInput"
+                            type="password"
+                            autocomplete="off"
+                            spellcheck="false"
+                            placeholder="AIzaSy... (opsional bila key runtime kosong)"
+                            class="w-full px-3.5 py-2.5 rounded-2xl bg-zinc-950/90 border border-white/15 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
+                        />
+                        <p class="text-[10px] text-zinc-400 mt-1">Disimpan aman di browser HP ini &amp; dipakai otomatis jika kunci bawaan kosong/401.</p>
+                    </div>
+                </div>
+
+                <button id="btnSaveSettings" type="button" class="mt-5 w-full py-3.5 rounded-2xl bg-emerald-500 active:bg-emerald-400 text-zinc-950 font-bold text-sm transition">
+                    Terapkan &amp; Tutup
+                </button>
+            </div>
+        </div>
+
+        <!-- Notifikasi Toast -->
+        <div id="toastMessage" class="fixed top-16 left-3 right-3 max-w-[450px] mx-auto z-50 hidden justify-center pointer-events-none">
+            <div id="toastBox" class="glass-panel bg-zinc-900/95 border-emerald-500/40 text-zinc-100 px-3.5 py-2.5 rounded-2xl text-xs font-medium shadow-xl text-center break-words">
+                <span id="toastText">Notifikasi.</span>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        "use strict";
+
+        /**
+         * Konfigurasi & Konstanta Utama
+         */
+        const RUNTIME_API_KEY = ""; // Diisi otomatis oleh lingkungan runtime bila tersedia
+        const GEMINI_MODELS = ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash"];
+        let geminiModelIdx = 0;
+
+        const STORAGE_KEYS = {
+            SETTINGS: "smart_exam_scanner_settings_v3",
+            ANSWERS: "smart_exam_scanner_answers_v3",
+            CUSTOM_API_KEY: "smart_exam_scanner_custom_api_key_v1"
+        };
+
+        const DEFAULT_SETTINGS = {
+            scanMode: "auto",              // "auto" | "manual"
+            answerFormat: "letter_only",   // "letter_only" | "with_explanation"
+            sensitivity: "medium"          // "low" | "medium" | "high"
+        };
+
+        // Target stabilitas ~0.45 detik (loop setiap 90ms * 5 tick = 450ms)
+        const LOOP_INTERVAL_MS = 90;
+        const REQUIRED_STABLE_TICKS = 5;
+
+        const SENSITIVITY_CONFIG = {
+            low: {
+                motionThreshold: 14.0,
+                sceneChangeThreshold: 22.0,
+                changeConfirmTicks: 4
+            },
+            medium: {
+                motionThreshold: 9.5,
+                sceneChangeThreshold: 15.5,
+                changeConfirmTicks: 3
+            },
+            high: {
+                motionThreshold: 6.2,
+                sceneChangeThreshold: 10.5,
+                changeConfirmTicks: 2
+            }
+        };
+
+        /**
+         * State Aplikasi
+         */
+        let settings = loadSettings();
+        let savedAnswersMap = loadSavedAnswers(); // Key: string nomor soal ("1", "2", ...) -> item jawaban
+        let customApiKey = loadCustomApiKey();
+
+        let draftSettings = { ...settings };
+        let mediaStream = null;
+        let torchEnabled = false;
+        let torchSupported = false;
+
+        let monitorTimerId = null;
+        let isAnalyzing = false;
+        let isResultLocked = false;
+        let forcedRescanActive = false;
+
+        let prevMotionSignature = null;
+        let lockedSceneSignature = null;
+        let stabilityCounter = 0;
+        let sceneChangeCounter = 0;
+        let toastTimerId = null;
+
+        // Data hasil scan aktif terakhir (untuk scan ulang nomor tertentu)
+        let activeResultItem = null;
+
+        /**
+         * Referensi Elemen DOM (dengan helper aman)
+         */
+        function $(id) {
+            return document.getElementById(id);
+        }
+
+        const els = {
+            video: $("cameraFeed"),
+            motionCanvas: $("motionCanvas"),
+            captureCanvas: $("captureCanvas"),
+            viewfinderBox: $("viewfinderBox"),
+            cornerTL: $("cornerTL"),
+            cornerTR: $("cornerTR"),
+            cornerBL: $("cornerBL"),
+            cornerBR: $("cornerBR"),
+            laserLine: $("laserLine"),
+            stabilityBar: $("stabilityBar"),
+            statusDot: $("statusDot"),
+            statusText: $("statusText"),
+            modeBadge: $("modeBadge"),
+            savedCountBadge: $("savedCountBadge"),
+            btnSavedList: $("btnSavedList"),
+            btnTorch: $("btnTorch"),
+            btnRestartCam: $("btnRestartCam"),
+            btnSettings: $("btnSettings"),
+            cameraFallbackCard: $("cameraFallbackCard"),
+            cameraFallbackTitle: $("cameraFallbackTitle"),
+            cameraFallbackDesc: $("cameraFallbackDesc"),
+            btnStartCameraFallback: $("btnStartCameraFallback"),
+            btnUploadImage: $("btnUploadImage"),
+            fileUploadInput: $("fileUploadInput"),
+            bottomHint: $("bottomHint"),
+            btnManualCapture: $("btnManualCapture"),
+            resultSheet: $("resultSheet"),
+            answerLetterBox: $("answerLetterBox"),
+            resultQuestionTag: $("resultQuestionTag"),
+            answerLetter: $("answerLetter"),
+            resultStatusBadge: $("resultStatusBadge"),
+            answerText: $("answerText"),
+            explanationWrapper: $("explanationWrapper"),
+            explanationText: $("explanationText"),
+            btnOpenListFromResult: $("btnOpenListFromResult"),
+            btnForceRescanCurrent: $("btnForceRescanCurrent"),
+            savedAnswersModal: $("savedAnswersModal"),
+            modalTotalBadge: $("modalTotalBadge"),
+            btnCloseSavedModal: $("btnCloseSavedModal"),
+            quickSummaryBox: $("quickSummaryBox"),
+            quickSummaryText: $("quickSummaryText"),
+            btnCopySummary: $("btnCopySummary"),
+            savedAnswersList: $("savedAnswersList"),
+            btnClearSaved: $("btnClearSaved"),
+            btnDoneSavedModal: $("btnDoneSavedModal"),
+            settingsModal: $("settingsModal"),
+            btnCloseSettings: $("btnCloseSettings"),
+            geminiApiKeyInput: $("geminiApiKeyInput"),
+            btnSaveSettings: $("btnSaveSettings")
+        };
+
+        /**
+         * Penyimpanan Lokal (Settings, Jawaban & API Key Cadangan)
+         */
+        function loadSettings() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+                if (!raw) return { ...DEFAULT_SETTINGS };
+                const parsed = JSON.parse(raw);
+                return {
+                    scanMode: parsed?.scanMode === "manual" ? "manual" : "auto",
+                    answerFormat: parsed?.answerFormat === "with_explanation" ? "with_explanation" : "letter_only",
+                    sensitivity: ["low", "medium", "high"].includes(parsed?.sensitivity) ? parsed.sensitivity : "medium"
+                };
+            } catch (_) {
+                return { ...DEFAULT_SETTINGS };
+            }
+        }
+
+        function saveSettingsToStorage(nextSettings) {
+            try {
+                localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(nextSettings));
+            } catch (_) {}
+        }
+
+        function loadCustomApiKey() {
+            try {
+                return String(localStorage.getItem(STORAGE_KEYS.CUSTOM_API_KEY) || "").trim();
+            } catch (_) {
+                return "";
+            }
+        }
+
+        function saveCustomApiKey(keyValue) {
+            const clean = String(keyValue || "").trim();
+            customApiKey = clean;
+            try {
+                if (clean) {
+                    localStorage.setItem(STORAGE_KEYS.CUSTOM_API_KEY, clean);
+                } else {
+                    localStorage.removeItem(STORAGE_KEYS.CUSTOM_API_KEY);
+                }
+            } catch (_) {}
+        }
+
+        function loadSavedAnswers() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEYS.ANSWERS);
+                if (!raw) return {};
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== "object") return {};
+
+                const sanitized = {};
+                for (const [k, item] of Object.entries(parsed)) {
+                    if (item && typeof item === "object" && item.answer) {
+                        const qNum = normalizeQuestionNumber(item.questionNumber ?? k);
+                        const key = qNum || String(k).trim();
+                        if (!key) continue;
+                        sanitized[key] = {
+                            questionNumber: qNum || key,
+                            fingerprint: String(item.fingerprint || ""),
+                            answer: String(item.answer).toUpperCase(),
+                            optionSnippet: String(item.optionSnippet || ""),
+                            explanation: String(item.explanation || ""),
+                            updatedAt: Number(item.updatedAt) || Date.now()
+                        };
+                    }
+                }
+                return sanitized;
+            } catch (_) {
+                return {};
+            }
+        }
+
+        function saveAnswersToStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEYS.ANSWERS, JSON.stringify(savedAnswersMap));
+            } catch (_) {}
+        }
+
+        /**
+         * Utilitas Notifikasi & Status UI
+         */
+        function showToast(message, isError = false) {
+            const toastEl = $("toastMessage");
+            const toastBox = $("toastBox");
+            const toastText = $("toastText");
+            if (!toastEl || !toastBox || !toastText) return;
+
+            toastText.textContent = String(message || "");
+            toastBox.className = `glass-panel bg-zinc-900/95 px-3.5 py-2.5 rounded-2xl text-xs font-medium shadow-xl text-center break-words ${
+                isError ? "border-red-500/50 text-red-200" : "border-emerald-500/40 text-zinc-100"
+            }`;
+
+            toastEl.classList.remove("hidden");
+            toastEl.classList.add("flex");
+
+            clearTimeout(toastTimerId);
+            toastTimerId = setTimeout(() => {
+                toastEl.classList.add("hidden");
+                toastEl.classList.remove("flex");
+            }, isError ? 4200 : 2600);
+        }
+
+        function setStatus(state, text) {
+            const dot = els.statusDot;
+            const label = els.statusText;
+            const laser = els.laserLine;
+            const corners = [els.cornerTL, els.cornerTR, els.cornerBL, els.cornerBR];
+
+            if (label) label.textContent = text;
+
+            let dotClass = "w-2 h-2 rounded-full bg-zinc-400 shrink-0";
+            let cornerClass = "border-white/80";
+            let showLaser = false;
+
+            if (state === "stabilizing") {
+                dotClass = "w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0";
+                cornerClass = "border-amber-400";
+                showLaser = true;
+            } else if (state === "scanning") {
+                dotClass = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0";
+                cornerClass = "border-emerald-400";
+                showLaser = true;
+            } else if (state === "locked") {
+                dotClass = "w-2 h-2 rounded-full bg-emerald-400 shrink-0";
+                cornerClass = "border-emerald-400";
+            } else if (state === "duplicate") {
+                dotClass = "w-2 h-2 rounded-full bg-sky-400 shrink-0";
+                cornerClass = "border-sky-400";
+            } else if (state === "error") {
+                dotClass = "w-2 h-2 rounded-full bg-red-400 shrink-0";
+                cornerClass = "border-red-400";
+            } else if (state === "ready") {
+                dotClass = "w-2 h-2 rounded-full bg-emerald-400 shrink-0";
+            }
+
+            if (dot) dot.className = dotClass;
+            if (laser) laser.classList.toggle("hidden", !showLaser);
+
+            corners.forEach(c => {
+                if (!c) return;
+                c.classList.remove("border-white/80", "border-amber-400", "border-emerald-400", "border-sky-400", "border-red-400");
+                c.classList.add(cornerClass);
+            });
+        }
+
+        function syncModeUI() {
+            const isAuto = settings.scanMode === "auto";
+            if (els.modeBadge) {
+                els.modeBadge.textContent = isAuto ? "Auto-Scan Kilat (0.45s)" : "Mode Manual";
+            }
+            if (els.btnManualCapture) {
+                els.btnManualCapture.classList.toggle("hidden", isAuto);
+            }
+            if (els.bottomHint) {
+                els.bottomHint.textContent = isAuto
+                    ? "Arahkan bingkai ke soal di laptop. Otomatis scan dalam ~0.45s & lanjut saat soal berganti."
+                    : "Tekan tombol Capture atau ketuk bingkai untuk memindai soal di layar laptop.";
+            }
+        }
+
+        function getSortedSavedAnswers() {
+            return Object.values(savedAnswersMap).sort((a, b) => {
+                const numA = parseInt(String(a.questionNumber || "").replace(/\D+/g, ""), 10);
+                const numB = parseInt(String(b.questionNumber || "").replace(/\D+/g, ""), 10);
+                if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+                    return numA - numB;
+                }
+                return String(a.questionNumber).localeCompare(String(b.questionNumber), undefined, { numeric: true });
+            });
+        }
+
+        function updateSavedCounterUI() {
+            const count = getSortedSavedAnswers().length;
+            if (els.savedCountBadge) els.savedCountBadge.textContent = String(count);
+            if (els.resultListCount) els.resultListCount.textContent = String(count);
+            if (els.modalTotalBadge) els.modalTotalBadge.textContent = `${count} Soal`;
+        }
+
+        /**
+         * Normalisasi Nomor Soal, Fingerprint & Anti-Duplikat Ketat
+         */
+        function normalizeQuestionNumber(raw) {
+            if (raw === null || raw === undefined) return "";
+            const str = String(raw).trim();
+            if (!str) return "";
+            // Ambil angka utama dari "NO. 2 DARI 30", "Soal No 12", atau "2"
+            const match = str.match(/(?:no\.?|nomor|soal)?\s*(\d{1,3})/i) || str.match(/(\d{1,3})/);
+            if (!match) return "";
+            const parsed = parseInt(match[1], 10);
+            if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 999) return "";
+            return String(parsed);
+        }
+
+        function normalizeFingerprint(raw) {
+            return String(raw || "")
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, " ")
+                .trim()
+                .slice(0, 120);
+        }
+
+        function getNextAutoQuestionNumber() {
+            const list = getSortedSavedAnswers();
+            if (list.length === 0) return "1";
+            let maxNum = 0;
+            for (const item of list) {
+                const n = parseInt(String(item.questionNumber || "").replace(/\D+/g, ""), 10);
+                if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+            }
+            return String(maxNum + 1);
+        }
+
+        /**
+         * Mengecek apakah soal sudah pernah tersimpan berdasarkan nomor atau fingerprint.
+         * Mengembalikan item duplikat jika ditemukan, atau null jika aman disimpan.
+         */
+        function findDuplicateEntry(questionNumber, fingerprint, excludeQuestionNumber = null) {
+            const normQ = normalizeQuestionNumber(questionNumber);
+            const normFp = normalizeFingerprint(fingerprint);
+            const exclQ = excludeQuestionNumber ? normalizeQuestionNumber(excludeQuestionNumber) : null;
+
+            if (normQ && savedAnswersMap[normQ] && normQ !== exclQ) {
+                return { reason: "nomor", entry: savedAnswersMap[normQ] };
+            }
+
+            if (normFp && normFp.length >= 16) {
+                const existing = Object.values(savedAnswersMap).find(item => {
+                    if (exclQ && normalizeQuestionNumber(item.questionNumber) === exclQ) return false;
+                    const itemFp = normalizeFingerprint(item.fingerprint);
+                    if (!itemFp || itemFp.length < 16) return false;
+                    return itemFp === normFp || itemFp.includes(normFp) || normFp.includes(itemFp);
+                });
+                if (existing) {
+                    return { reason: "soal", entry: existing };
+                }
+            }
+
+            return null;
+        }
+
+        /**
+         * Kamera Belakang HP & Deteksi Stabilitas / Perubahan Layar
+         */
+        async function startCamera() {
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error("Browser tidak mendukung akses kamera (getUserMedia).");
+                }
+
+                stopCameraStream();
+                setStatus("scanning", "Membuka kamera belakang...");
+
+                const constraints = {
+                    video: {
+                        facingMode: { ideal: "environment" },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    },
+                    audio: false
+                };
+
+                let stream = null;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia(constraints);
+                } catch (_) {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: "environment" },
+                        audio: false
+                    });
+                }
+
+                mediaStream = stream;
+                if (els.video) {
+                    els.video.srcObject = stream;
+                    await els.video.play();
+                }
+
+                // Cek dukungan torch/flash
+                try {
+                    const track = stream.getVideoTracks()[0];
+                    const caps = track && typeof track.getCapabilities === "function" ? track.getCapabilities() : {};
+                    torchSupported = Boolean(caps && caps.torch);
+                    torchEnabled = false;
+                    if (els.btnTorch) {
+                        els.btnTorch.classList.toggle("hidden", !torchSupported);
+                        els.btnTorch.classList.remove("text-amber-300", "border-amber-400/50");
+                    }
+                } catch (_) {
+                    torchSupported = false;
+                }
+
+                if (els.cameraFallbackCard) {
+                    els.cameraFallbackCard.classList.add("hidden");
+                }
+
+                resetMotionTracking();
+                setStatus("ready", settings.scanMode === "auto" ? "Arahkan ke soal (~0.45s)" : "Siap scan manual");
+                startMonitoringLoop();
+            } catch (err) {
+                const msg = String(err?.message || err || "Izin kamera ditolak");
+                setStatus("error", "Kamera tidak aktif");
+                if (els.cameraFallbackCard) {
+                    els.cameraFallbackCard.classList.remove("hidden");
+                }
+                if (els.cameraFallbackTitle) {
+                    els.cameraFallbackTitle.textContent = "Akses Kamera Bermasalah";
+                }
+                if (els.cameraFallbackDesc) {
+                    els.cameraFallbackDesc.textContent = `Kamera butuh HTTPS/localhost (file lokal sering diblokir) dan izin kamera. Anda tetap bisa memakai foto soal lewat tombol di bawah. Detail: ${msg}`;
+                }
+                showToast(`Kamera gagal dibuka: ${msg}`, true);
+            }
+        }
+
+        function stopCameraStream() {
+            if (monitorTimerId) {
+                clearInterval(monitorTimerId);
+                monitorTimerId = null;
+            }
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(track => {
+                    try {
+                        track.stop();
+                    } catch (_) {}
+                });
+                mediaStream = null;
+            }
+        }
+
+        async function toggleTorch() {
+            if (!mediaStream || !torchSupported) return;
+            try {
+                const track = mediaStream.getVideoTracks()[0];
+                const nextState = !torchEnabled;
+                await track.applyConstraints({ advanced: [{ torch: nextState }] });
+                torchEnabled = nextState;
+                if (els.btnTorch) {
+                    els.btnTorch.classList.toggle("text-amber-300", torchEnabled);
+                    els.btnTorch.classList.toggle("border-amber-400/50", torchEnabled);
+                }
+            } catch (_) {
+                showToast("Flash tidak dapat dikontrol di perangkat ini.", true);
+            }
+        }
+
+        function resetMotionTracking() {
+            prevMotionSignature = null;
+            stabilityCounter = 0;
+            sceneChangeCounter = 0;
+            if (els.stabilityBar) {
+                els.stabilityBar.style.width = "0%";
+            }
+        }
+
+        /**
+         * Menghitung koordinat crop bingkai viewfinder pada video frame asli
+         */
+        function getViewfinderSourceRect(videoWidth, videoHeight) {
+            const boxRect = els.viewfinderBox ? els.viewfinderBox.getBoundingClientRect() : null;
+            const shellRect = els.video ? els.video.getBoundingClientRect() : null;
+
+            if (!boxRect || !shellRect || shellRect.width <= 0 || shellRect.height <= 0) {
+                return {
+                    sx: Math.floor(videoWidth * 0.04),
+                    sy: Math.floor(videoHeight * 0.22),
+                    sw: Math.floor(videoWidth * 0.92),
+                    sh: Math.floor(videoHeight * 0.42)
+                };
+            }
+
+            // Perhitungkan object-cover scaling
+            const videoRatio = videoWidth / videoHeight;
+            const viewRatio = shellRect.width / shellRect.height;
+
+            let renderWidth = shellRect.width;
+            let renderHeight = shellRect.height;
+            let offsetX = 0;
+            let offsetY = 0;
+
+            if (videoRatio > viewRatio) {
+                renderHeight = shellRect.height;
+                renderWidth = renderHeight * videoRatio;
+                offsetX = (renderWidth - shellRect.width) / 2;
+            } else {
+                renderWidth = shellRect.width;
+                renderHeight = renderWidth / videoRatio;
+                offsetY = (renderHeight - shellRect.height) / 2;
+            }
+
+            const relLeft = Math.max(0, (boxRect.left - shellRect.left) + offsetX);
+            const relTop = Math.max(0, (boxRect.top - shellRect.top) + offsetY);
+            const relWidth = Math.min(renderWidth - relLeft, boxRect.width);
+            const relHeight = Math.min(renderHeight - relTop, boxRect.height);
+
+            const scaleX = videoWidth / renderWidth;
+            const scaleY = videoHeight / renderHeight;
+
+            return {
+                sx: Math.max(0, Math.floor(relLeft * scaleX)),
+                sy: Math.max(0, Math.floor(relTop * scaleY)),
+                sw: Math.max(64, Math.min(videoWidth, Math.floor(relWidth * scaleX))),
+                sh: Math.max(64, Math.min(videoHeight, Math.floor(relHeight * scaleY)))
+            };
+        }
+
+        function captureGrayscaleGrid(gridCols = 32, gridRows = 18) {
+            const video = els.video;
+            const canvas = els.motionCanvas;
+            if (!video || !canvas || video.readyState < 2 || video.videoWidth <= 0) return null;
+
+            const rect = getViewfinderSourceRect(video.videoWidth, video.videoHeight);
+            canvas.width = gridCols;
+            canvas.height = gridRows;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            if (!ctx) return null;
+
+            ctx.drawImage(video, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, gridCols, gridRows);
+            const imageData = ctx.getImageData(0, 0, gridCols, gridRows).data;
+            const gray = new Uint8Array(gridCols * gridRows);
+
+            for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+                // Luminance cepat
+                gray[i] = (imageData[p] * 77 + imageData[p + 1] * 150 + imageData[p + 2] * 29) >> 8;
+            }
+            return gray;
+        }
+
+        function computeMeanAbsDiff(gridA, gridB) {
+            if (!gridA || !gridB || gridA.length !== gridB.length || gridA.length === 0) {
+                return 999;
+            }
+            let sum = 0;
+            for (let i = 0; i < gridA.length; i++) {
+                sum += Math.abs(gridA[i] - gridB[i]);
+            }
+            return sum / gridA.length;
+        }
+
+        function startMonitoringLoop() {
+            if (monitorTimerId) clearInterval(monitorTimerId);
+
+            monitorTimerId = setInterval(() => {
+                if (isAnalyzing) return;
+                if (!els.video || els.video.readyState < 2) return;
+
+                const currentGrid = captureGrayscaleGrid(32, 18);
+                if (!currentGrid) return;
+
+                const sensCfg = SENSITIVITY_CONFIG[settings.sensitivity] || SENSITIVITY_CONFIG.medium;
+
+                // Jika hasil sedang dikunci pada soal saat ini, pantau perubahan layar untuk membuka kunci otomatis
+                if (isResultLocked) {
+                    if (settings.scanMode === "auto" && lockedSceneSignature) {
+                        const diffFromLocked = computeMeanAbsDiff(currentGrid, lockedSceneSignature);
+                        if (diffFromLocked >= sensCfg.sceneChangeThreshold) {
+                            sceneChangeCounter += 1;
+                            if (sceneChangeCounter >= sensCfg.changeConfirmTicks) {
+                                unlockForNextQuestion("Soal baru terdeteksi! Memindai...");
+                            }
+                        } else {
+                            sceneChangeCounter = 0;
+                        }
+                    }
+                    prevMotionSignature = currentGrid;
+                    return;
+                }
+
+                // Mode manual tidak menjalankan auto-capture berdasarkan stabilitas
+                if (settings.scanMode !== "auto") {
+                    prevMotionSignature = currentGrid;
+                    return;
+                }
+
+                if (!prevMotionSignature) {
+                    prevMotionSignature = currentGrid;
+                    return;
+                }
+
+                const motionDiff = computeMeanAbsDiff(prevMotionSignature, currentGrid);
+                prevMotionSignature = currentGrid;
+
+                if (motionDiff <= sensCfg.motionThreshold) {
+                    stabilityCounter = Math.min(REQUIRED_STABLE_TICKS, stabilityCounter + 1);
+                    const pct = Math.round((stabilityCounter / REQUIRED_STABLE_TICKS) * 100);
+                    if (els.stabilityBar) {
+                        els.stabilityBar.style.width = `${pct}%`;
+                    }
+                    setStatus("stabilizing", `Menahan fokus... ${pct}%`);
+
+                    if (stabilityCounter >= REQUIRED_STABLE_TICKS) {
+                        stabilityCounter = 0;
+                        if (els.stabilityBar) els.stabilityBar.style.width = "0%";
+                        triggerScan("auto");
+                    }
+                } else {
+                    stabilityCounter = 0;
+                    if (els.stabilityBar) {
+                        els.stabilityBar.style.width = "0%";
+                    }
+                    setStatus("ready", "Arahkan ke soal (~0.45s)");
+                }
+            }, LOOP_INTERVAL_MS);
+        }
+
+        function unlockForNextQuestion(statusMsg = "Arahkan ke soal berikutnya...") {
+            isResultLocked = false;
+            forcedRescanActive = false;
+            activeResultItem = null;
+            lockedSceneSignature = null;
+            sceneChangeCounter = 0;
+            stabilityCounter = 0;
+            if (els.stabilityBar) els.stabilityBar.style.width = "0%";
+            hideResultSheet();
+            setStatus("ready", statusMsg);
+        }
+
+        /**
+         * Capture Gambar Area Viewfinder & Analisis via Gemini API
+         */
+        function captureViewfinderBase64() {
+            const video = els.video;
+            const canvas = els.captureCanvas;
+            if (!video || !canvas || video.readyState < 2 || video.videoWidth <= 0) {
+                throw new Error("Kamera belum siap menangkap gambar.");
+            }
+
+            const rect = getViewfinderSourceRect(video.videoWidth, video.videoHeight);
+            const maxWidth = 1024;
+            const scale = rect.sw > maxWidth ? maxWidth / rect.sw : 1;
+            const targetW = Math.max(320, Math.round(rect.sw * scale));
+            const targetH = Math.max(180, Math.round(rect.sh * scale));
+
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) throw new Error("Canvas konteks tidak tersedia.");
+
+            // Sedikit peningkatan kontras agar teks layar laptop lebih tegas
+            ctx.filter = "contrast(1.08)";
+            ctx.drawImage(video, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, targetW, targetH);
+            ctx.filter = "none";
+
+            const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+            const base64 = dataUrl.split(",")[1];
+            if (!base64) throw new Error("Gagal mengonversi gambar ke base64.");
+            return base64;
+        }
+
+        function resolveApiKey() {
+            const envKey = String(RUNTIME_API_KEY || "").trim();
+            if (envKey) return envKey;
+            if (customApiKey) return customApiKey;
+            return "";
+        }
+
+        /**
+         * Parser JSON tahan banting terhadap markdown code fence, teks pengantar,
+         * maupun respons terpotong ringan.
+         */
+        function parseModelJson(rawText) {
+            let cleaned = String(rawText || "").trim();
+
+            // Hapus blok ```json ... ``` atau ``` ... ```
+            cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+
+            // Coba parse langsung bila sudah JSON murni
+            try {
+                const direct = JSON.parse(cleaned);
+                if (direct && typeof direct === "object") return direct;
+            } catch (_) {}
+
+            // Cari objek JSON {...} pertama dengan pencocokan kurung kurawal seimbang
+            const startIdx = cleaned.indexOf("{");
+            if (startIdx !== -1) {
+                let depth = 0;
+                let inString = false;
+                let escaped = false;
+                let endIdx = -1;
+
+                for (let i = startIdx; i < cleaned.length; i++) {
+                    const ch = cleaned[i];
+                    if (inString) {
+                        if (escaped) {
+                            escaped = false;
+                        } else if (ch === "\\") {
+                            escaped = true;
+                        } else if (ch === '"') {
+                            inString = false;
+                        }
+                        continue;
+                    }
+
+                    if (ch === '"') {
+                        inString = true;
+                    } else if (ch === "{") {
+                        depth += 1;
+                    } else if (ch === "}") {
+                        depth -= 1;
+                        if (depth === 0) {
+                            endIdx = i;
+                            break;
+                        }
+                    }
+                }
+
+                if (endIdx !== -1) {
+                    const sliced = cleaned.slice(startIdx, endIdx + 1);
+                    const parsedSlice = JSON.parse(sliced);
+                    if (parsedSlice && typeof parsedSlice === "object") return parsedSlice;
+                }
+
+                // Fallback jika terpotong di tengah: ekstrak field penting via regex
+                const partialBlock = cleaned.slice(startIdx);
+                const qMatch = partialBlock.match(/"questionNumber"\s*:\s*"?([^",\n}]+)"?/i);
+                const fpMatch = partialBlock.match(/"fingerprint"\s*:\s*"([^"]+)"/i);
+                const ansMatch = partialBlock.match(/"answer"\s*:\s*"?([A-E])"?/i);
+                const expMatch = partialBlock.match(/"explanation"\s*:\s*"([^"]*)"/i);
+
+                if (ansMatch || qMatch || fpMatch) {
+                    return {
+                        questionNumber: qMatch ? qMatch[1].trim() : "",
+                        fingerprint: fpMatch ? fpMatch[1].trim() : "",
+                        answer: ansMatch ? ansMatch[1].toUpperCase() : "",
+                        optionSnippet: "",
+                        explanation: expMatch ? expMatch[1].trim() : ""
+                    };
+                }
+            }
+
+            // Fallback terakhir jika AI menulis huruf A-E dan angka nomor soal secara naratif
+            const letterFallback = cleaned.match(/\b([A-E])\b/i);
+            const numFallback = cleaned.match(/(?:no\.?|nomor|soal)\s*(\d{1,3})/i);
+            if (letterFallback) {
+                return {
+                    questionNumber: numFallback ? numFallback[1] : "",
+                    fingerprint: cleaned.slice(0, 80),
+                    answer: letterFallback[1].toUpperCase(),
+                    optionSnippet: "",
+                    explanation: settings.answerFormat === "with_explanation" ? cleaned.slice(0, 240) : ""
+                };
+            }
+
+            throw new Error(`Format respons tidak dapat dibaca: ${cleaned.slice(0, 120)}`);
+        }
+
+        async function callGeminiVision(base64Image) {
+            const activeKey = resolveApiKey();
+            if (!activeKey) {
+                throw new Error("API_KEY_MISSING: Masukkan Gemini API Key di Pengaturan.");
+            }
+
+            const isLetterOnly = settings.answerFormat === "letter_only";
+
+            const systemPrompt = isLetterOnly
+                ? "Anda adalah pemindai soal ujian CBT super cepat. Baca nomor soal (misal NO. X DARI Y atau angka nomor soal), buat ringkasan teks awal soal sebagai fingerprint, dan tentukan huruf jawaban paling tepat (A/B/C/D/E). Jangan tulis penjelasan panjang."
+                : "Anda adalah asisten soal ujian CBT yang akurat dan ringkas. Baca nomor soal, buat fingerprint teks soal, tentukan huruf jawaban benar (A/B/C/D/E), dan berikan penjelasan singkat 1-2 kalimat.";
+
+            const userPrompt = isLetterOnly
+                ? "Scan gambar soal ini. Kembalikan HANYA objek JSON ringkas dengan format: {\"questionNumber\":\"angka nomor soal saja\",\"fingerprint\":\"10 kata pertama soal\",\"answer\":\"A/B/C/D/E\"}. Tanpa teks lain."
+                : "Scan gambar soal ini. Kembalikan HANYA objek JSON dengan format: {\"questionNumber\":\"angka nomor soal saja\",\"fingerprint\":\"10 kata pertama soal\",\"answer\":\"A/B/C/D/E\",\"explanation\":\"penjelasan singkat\"}. Tanpa teks lain.";
+
+            const buildEndpoint = () => `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODELS[geminiModelIdx]}:generateContent?key=${encodeURIComponent(activeKey)}`;
+
+            const payload = {
+                systemInstruction: {
+                    parts: [{ text: systemPrompt }]
+                },
+                contents: [
+                    {
+                        role: "user",
+                        parts: [
+                            { text: userPrompt },
+                            {
+                                inlineData: {
+                                    mimeType: "image/jpeg",
+                                    data: base64Image
+                                }
+                            }
+                        ]
+                    }
+                ],
+                generationConfig: {
+                    temperature: 0.1,
+                    maxOutputTokens: isLetterOnly ? 160 : 360,
+                    responseMimeType: "application/json",
+                    responseSchema: isLetterOnly
+                        ? {
+                            type: "OBJECT",
+                            properties: {
+                                questionNumber: { type: "STRING" },
+                                fingerprint: { type: "STRING" },
+                                answer: { type: "STRING" }
+                            },
+                            required: ["answer"]
+                        }
+                        : {
+                            type: "OBJECT",
+                            properties: {
+                                questionNumber: { type: "STRING" },
+                                fingerprint: { type: "STRING" },
+                                answer: { type: "STRING" },
+                                explanation: { type: "STRING" }
+                            },
+                            required: ["answer"]
+                        }
+                }
+            };
+
+            const retryDelays = [700, 1500];
+            let lastErr = null;
+
+            for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+                try {
+                    const resp = await fetch(buildEndpoint(), {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!resp.ok) {
+                        let detail = "";
+                        try {
+                            const errJson = await resp.json();
+                            if (errJson?.error?.message) {
+                                detail = `: ${errJson.error.message}`;
+                            }
+                        } catch (_) {}
+                        throw new Error(`HTTP ${resp.status}${detail}`);
+                    }
+
+                    const json = await resp.json();
+                    const parts = json?.candidates?.[0]?.content?.parts || [];
+                    const combinedText = parts
+                        .map(p => (typeof p?.text === "string" ? p.text : ""))
+                        .filter(Boolean)
+                        .join("\n")
+                        .trim();
+
+                    if (!combinedText) {
+                        const reason = json?.candidates?.[0]?.finishReason || json?.promptFeedback?.blockReason || "KOSONG";
+                        throw new Error(`Respons kosong (${reason})`);
+                    }
+
+                    return parseModelJson(combinedText);
+                } catch (err) {
+                    lastErr = err;
+                    const msg = String(err?.message || "");
+                    // Model tidak ditemukan -> coba model cadangan berikutnya
+                    if (/HTTP\s+404/i.test(msg) && geminiModelIdx < GEMINI_MODELS.length - 1) {
+                        geminiModelIdx += 1;
+                        attempt -= 1;
+                        continue;
+                    }
+                    const noRetry = /HTTP\s+(400|401|403|404)|API_KEY_MISSING/i.test(msg);
+                    if (!noRetry && attempt < retryDelays.length) {
+                        await new Promise(r => setTimeout(r, retryDelays[attempt]));
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            throw lastErr || new Error("Gagal menghubungi layanan AI.");
+        }
+
+        async function triggerScan(source = "auto", imageOverride = null) {
+            if (isAnalyzing) return;
+            if (!imageOverride && (!mediaStream || !els.video || els.video.readyState < 2)) {
+                showToast("Kamera belum aktif.", true);
+                return;
+            }
+
+            isAnalyzing = true;
+            setStatus("scanning", source === "manual" ? "Memindai manual..." : "Memindai soal...");
+
+            try {
+                const base64Image = imageOverride || captureViewfinderBase64();
+                const parsed = await callGeminiVision(base64Image);
+
+                const rawLetter = String(parsed?.answer || "").toUpperCase().match(/[A-E]/);
+                const letter = rawLetter ? rawLetter[0] : "?";
+
+                let qNum = normalizeQuestionNumber(parsed?.questionNumber);
+                const fingerprint = normalizeFingerprint(parsed?.fingerprint);
+
+                const isRescan = forcedRescanActive && activeResultItem;
+                const excludeNum = isRescan ? normalizeQuestionNumber(activeResultItem.questionNumber) : null;
+
+                if (!qNum && !isRescan) {
+                    qNum = getNextAutoQuestionNumber();
+                } else if (!qNum && isRescan) {
+                    qNum = excludeNum || getNextAutoQuestionNumber();
+                }
+
+                // Cek anti-duplikat ketat berdasarkan nomor soal maupun sidik jari teks soal
+                const dupCheck = !isRescan ? findDuplicateEntry(qNum, fingerprint, excludeNum) : null;
+
+                if (dupCheck) {
+                    const existing = dupCheck.entry;
+                    activeResultItem = existing;
+                    lockedSceneSignature = mediaStream ? captureGrayscaleGrid(32, 18) : null;
+                    sceneChangeCounter = 0;
+                    isResultLocked = true;
+                    forcedRescanActive = false;
+
+                    renderResultSheet(existing, {
+                        badgeText: dupCheck.reason === "nomor"
+                            ? `SUDAH TERSIMPAN (NO. ${existing.questionNumber})`
+                            : `SOAL GANDA (NO. ${existing.questionNumber})`,
+                        isDuplicate: true
+                    });
+                    setStatus("duplicate", `No. ${existing.questionNumber} sudah tersimpan`);
+                    return;
+                }
+
+                // Jika scan ulang nomor lama dan nomor terdeteksi berubah, hapus entri lama agar tidak dobel
+                if (isRescan && excludeNum && excludeNum !== qNum && savedAnswersMap[excludeNum]) {
+                    delete savedAnswersMap[excludeNum];
+                }
+
+                const entry = {
+                    questionNumber: qNum,
+                    fingerprint: fingerprint || `q_${qNum}_${Date.now()}`,
+                    answer: letter,
+                    optionSnippet: String(parsed?.optionSnippet || ""),
+                    explanation: settings.answerFormat === "with_explanation"
+                        ? String(parsed?.explanation || "")
+                        : "",
+                    updatedAt: Date.now()
+                };
+
+                savedAnswersMap[qNum] = entry;
+                saveAnswersToStorage();
+                updateSavedCounterUI();
+
+                activeResultItem = entry;
+                lockedSceneSignature = mediaStream ? captureGrayscaleGrid(32, 18) : null;
+                sceneChangeCounter = 0;
+                isResultLocked = true;
+                forcedRescanActive = false;
+
+                renderResultSheet(entry, {
+                    badgeText: isRescan ? "DIPERBARUI" : "BARU TERSIMPAN",
+                    isDuplicate: false
+                });
+                setStatus("locked", `No. ${entry.questionNumber} -> ${entry.answer} (Tersimpan)`);
+            } catch (err) {
+                const msg = String(err?.message || "Kesalahan tidak diketahui");
+                setStatus("error", "Gagal memindai soal");
+                if (msg.includes("401") || msg.includes("API_KEY_MISSING")) {
+                    showToast("API Key kosong / tidak valid (401). Isi di menu Pengaturan.", true);
+                } else {
+                    showToast(msg.slice(0, 140), true);
+                }
+            } finally {
+                isAnalyzing = false;
+                stabilityCounter = 0;
+                if (els.stabilityBar) els.stabilityBar.style.width = "0%";
+            }
+        }
+
+        /**
+         * Render Kartu Hasil & Modal Rekap Jawaban
+         */
+        function renderResultSheet(entry, options = {}) {
+            if (!entry || !els.resultSheet) return;
+
+            const isDuplicate = Boolean(options.isDuplicate);
+            const badgeText = options.badgeText || "TERSIMPAN";
+
+            if (els.resultQuestionTag) {
+                els.resultQuestionTag.textContent = `NO. ${entry.questionNumber}`;
+            }
+            if (els.answerLetter) {
+                els.answerLetter.textContent = entry.answer || "?";
+                els.answerLetter.className = isDuplicate
+                    ? "text-4xl font-black text-sky-400 tracking-tight leading-none"
+                    : "text-4xl font-black text-emerald-400 tracking-tight leading-none";
+            }
+            if (els.answerLetterBox) {
+                els.answerLetterBox.className = isDuplicate
+                    ? "shrink-0 min-w-[76px] h-[76px] px-2.5 rounded-2xl bg-sky-500/20 border-2 border-sky-400 flex flex-col items-center justify-center shadow-lg shadow-sky-500/10"
+                    : "shrink-0 min-w-[76px] h-[76px] px-2.5 rounded-2xl bg-emerald-500/20 border-2 border-emerald-400 flex flex-col items-center justify-center shadow-lg shadow-emerald-500/10";
+            }
+            if (els.resultStatusBadge) {
+                els.resultStatusBadge.textContent = badgeText;
+                els.resultStatusBadge.className = isDuplicate
+                    ? "px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-sky-500/20 text-sky-300 border border-sky-400/30 truncate"
+                    : "px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 truncate";
+            }
+            if (els.answerText) {
+                if (settings.answerFormat === "letter_only") {
+                    els.answerText.textContent = `Nomor ${entry.questionNumber}: Jawaban ${entry.answer}`;
+                } else {
+                    els.answerText.textContent = entry.optionSnippet
+                        ? `${entry.answer}. ${entry.optionSnippet}`
+                        : `Nomor ${entry.questionNumber}: Jawaban ${entry.answer}`;
+                }
+            }
+
+            if (els.explanationWrapper && els.explanationText) {
+                if (settings.answerFormat === "with_explanation" && entry.explanation) {
+                    els.explanationText.textContent = entry.explanation;
+                    els.explanationWrapper.classList.remove("hidden");
+                } else {
+                    els.explanationText.textContent = "";
+                    els.explanationWrapper.classList.add("hidden");
+                }
+            }
+
+            updateSavedCounterUI();
+            els.resultSheet.classList.remove("translate-y-full");
+            els.resultSheet.classList.add("translate-y-0");
+        }
+
+        function hideResultSheet() {
+            if (!els.resultSheet) return;
+            els.resultSheet.classList.remove("translate-y-0");
+            els.resultSheet.classList.add("translate-y-full");
+        }
+
+        function buildQuickSummaryString(list) {
+            return list.map(item => `${item.questionNumber}. ${item.answer}`).join(" | ");
+        }
+
+        function renderSavedAnswersModal() {
+            const list = getSortedSavedAnswers();
+            updateSavedCounterUI();
+
+            if (els.quickSummaryBox && els.quickSummaryText) {
+                if (list.length > 0) {
+                    els.quickSummaryBox.classList.remove("hidden");
+                    els.quickSummaryText.textContent = buildQuickSummaryString(list);
+                } else {
+                    els.quickSummaryBox.classList.add("hidden");
+                    els.quickSummaryText.textContent = "";
+                }
+            }
+
+            if (!els.savedAnswersList) return;
+            els.savedAnswersList.innerHTML = "";
+
+            if (list.length === 0) {
+                const emptyEl = document.createElement("div");
+                emptyEl.className = "py-10 text-center text-xs text-zinc-400";
+                emptyEl.textContent = "Belum ada jawaban tersimpan. Arahkan kamera ke soal di laptop.";
+                els.savedAnswersList.appendChild(emptyEl);
+                return;
+            }
+
+            list.forEach(item => {
+                const row = document.createElement("div");
+                row.className = "flex items-center justify-between gap-3 p-3 rounded-2xl bg-zinc-950/75 border border-white/10";
+
+                const left = document.createElement("div");
+                left.className = "flex items-center gap-3 min-w-0";
+
+                const numBadge = document.createElement("span");
+                numBadge.className = "px-2.5 py-1 rounded-xl bg-white/10 text-xs font-extrabold text-zinc-100 shrink-0";
+                numBadge.textContent = `No. ${item.questionNumber}`;
+
+                const ansBadge = document.createElement("span");
+                ansBadge.className = "w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 font-black text-base flex items-center justify-center shrink-0";
+                ansBadge.textContent = item.answer;
+
+                const metaWrap = document.createElement("div");
+                metaWrap.className = "min-w-0";
+
+                const titleEl = document.createElement("p");
+                titleEl.className = "text-xs font-bold text-white truncate";
+                titleEl.textContent = item.optionSnippet ? `${item.answer}. ${item.optionSnippet}` : `Jawaban ${item.answer}`;
+
+                metaWrap.appendChild(titleEl);
+
+                if (item.explanation) {
+                    const expEl = document.createElement("p");
+                    expEl.className = "text-[11px] text-zinc-400 line-clamp-1 mt-0.5";
+                    expEl.textContent = item.explanation;
+                    metaWrap.appendChild(expEl);
+                }
+
+                left.appendChild(numBadge);
+                left.appendChild(ansBadge);
+                left.appendChild(metaWrap);
+
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "p-2 rounded-xl bg-red-500/10 active:bg-red-500/25 text-red-300 text-[11px] font-semibold shrink-0 transition";
+                delBtn.textContent = "Hapus";
+                delBtn.addEventListener("click", () => {
+                    delete savedAnswersMap[item.questionNumber];
+                    saveAnswersToStorage();
+                    if (activeResultItem && activeResultItem.questionNumber === item.questionNumber) {
+                        unlockForNextQuestion("Jawaban dihapus. Siap scan...");
+                    }
+                    renderSavedAnswersModal();
+                    showToast(`No. ${item.questionNumber} dihapus.`);
+                });
+
+                row.appendChild(left);
+                row.appendChild(delBtn);
+                els.savedAnswersList.appendChild(row);
+            });
+        }
+
+        function openSavedAnswersModal() {
+            if (!els.savedAnswersModal) return;
+            renderSavedAnswersModal();
+            els.savedAnswersModal.classList.remove("hidden");
+            els.savedAnswersModal.classList.add("flex");
+        }
+
+        function closeSavedAnswersModal() {
+            if (!els.savedAnswersModal) return;
+            els.savedAnswersModal.classList.add("hidden");
+            els.savedAnswersModal.classList.remove("flex");
+        }
+
+        function copySummaryToClipboard() {
+            const list = getSortedSavedAnswers();
+            if (list.length === 0) return;
+            const summary = buildQuickSummaryString(list);
+
+            try {
+                const tempInput = document.createElement("textarea");
+                tempInput.value = summary;
+                tempInput.setAttribute("readonly", "");
+                tempInput.style.position = "fixed";
+                tempInput.style.opacity = "0";
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                document.execCommand("copy");
+                document.body.removeChild(tempInput);
+                showToast("Ringkasan jawaban disalin!");
+            } catch (_) {
+                showToast("Gagal menyalin ringkasan.", true);
+            }
+        }
+
+        /**
+         * Modal Pengaturan
+         */
+        function syncSettingsOptionStyles() {
+            document.querySelectorAll(".scan-mode-option").forEach(btn => {
+                const active = btn.getAttribute("data-scan-mode") === draftSettings.scanMode;
+                btn.className = `scan-mode-option flex items-start gap-3 p-3 rounded-2xl border text-left transition ${
+                    active ? "bg-emerald-500/15 border-emerald-400" : "bg-zinc-950/60 border-white/10"
+                }`;
+                const circle = btn.querySelector(".indicator-circle");
+                const dot = btn.querySelector(".indicator-dot");
+                if (circle) {
+                    circle.className = `mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 indicator-circle ${
+                        active ? "border-emerald-400" : "border-zinc-600"
+                    }`;
+                }
+                if (dot) dot.classList.toggle("hidden", !active);
+            });
+
+            document.querySelectorAll(".answer-format-option").forEach(btn => {
+                const active = btn.getAttribute("data-answer-format") === draftSettings.answerFormat;
+                btn.className = `answer-format-option flex items-start gap-3 p-3 rounded-2xl border text-left transition ${
+                    active ? "bg-emerald-500/15 border-emerald-400" : "bg-zinc-950/60 border-white/10"
+                }`;
+                const circle = btn.querySelector(".indicator-circle");
+                const dot = btn.querySelector(".indicator-dot");
+                if (circle) {
+                    circle.className = `mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 indicator-circle ${
+                        active ? "border-emerald-400" : "border-zinc-600"
+                    }`;
+                }
+                if (dot) dot.classList.toggle("hidden", !active);
+            });
+
+            document.querySelectorAll(".sensitivity-option").forEach(btn => {
+                const active = btn.getAttribute("data-sensitivity") === draftSettings.sensitivity;
+                btn.className = `sensitivity-option py-2.5 px-2 rounded-xl border text-center transition ${
+                    active ? "bg-emerald-500/15 border-emerald-400" : "bg-zinc-950/60 border-white/10"
+                }`;
+            });
+        }
+
+        function openSettingsModal() {
+            if (!els.settingsModal) return;
+            draftSettings = { ...settings };
+            if (els.geminiApiKeyInput) {
+                els.geminiApiKeyInput.value = customApiKey;
+            }
+            syncSettingsOptionStyles();
+            els.settingsModal.classList.remove("hidden");
+            els.settingsModal.classList.add("flex");
+        }
+
+        function closeSettingsModal() {
+            if (!els.settingsModal) return;
+            els.settingsModal.classList.add("hidden");
+            els.settingsModal.classList.remove("flex");
+        }
+
+        /**
+         * Event Listeners & Inisialisasi
+         */
+        function bindEvents() {
+            document.querySelectorAll(".scan-mode-option").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    const mode = btn.getAttribute("data-scan-mode");
+                    if (mode === "auto" || mode === "manual") {
+                        draftSettings.scanMode = mode;
+                        syncSettingsOptionStyles();
+                    }
+                });
+            });
+
+            document.querySelectorAll(".answer-format-option").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    const fmt = btn.getAttribute("data-answer-format");
+                    if (fmt === "letter_only" || fmt === "with_explanation") {
+                        draftSettings.answerFormat = fmt;
+                        syncSettingsOptionStyles();
+                    }
+                });
+            });
+
+            document.querySelectorAll(".sensitivity-option").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    const sens = btn.getAttribute("data-sensitivity");
+                    if (sens === "low" || sens === "medium" || sens === "high") {
+                        draftSettings.sensitivity = sens;
+                        syncSettingsOptionStyles();
+                    }
+                });
+            });
+
+            if (els.btnSettings) {
+                els.btnSettings.addEventListener("click", openSettingsModal);
+            }
+            if (els.btnCloseSettings) {
+                els.btnCloseSettings.addEventListener("click", closeSettingsModal);
+            }
+            if (els.settingsModal) {
+                els.settingsModal.addEventListener("click", e => {
+                    if (e.target === els.settingsModal) closeSettingsModal();
+                });
+            }
+
+            if (els.btnSaveSettings) {
+                els.btnSaveSettings.addEventListener("click", () => {
+                    settings = { ...draftSettings };
+                    saveSettingsToStorage(settings);
+                    if (els.geminiApiKeyInput) {
+                        saveCustomApiKey(els.geminiApiKeyInput.value);
+                    }
+                    syncModeUI();
+                    resetMotionTracking();
+                    closeSettingsModal();
+                    showToast("Pengaturan diterapkan.");
+                });
+            }
+
+            if (els.btnManualCapture) {
+                els.btnManualCapture.addEventListener("click", () => {
+                    if (!isAnalyzing) {
+                        triggerScan("manual");
+                    }
+                });
+            }
+
+            if (els.viewfinderBox) {
+                els.viewfinderBox.addEventListener("click", () => {
+                    if (isAnalyzing) return;
+                    if (settings.scanMode === "manual") {
+                        triggerScan("manual");
+                    } else if (isResultLocked) {
+                        unlockForNextQuestion("Siap memindai soal berikutnya...");
+                    }
+                });
+            }
+
+            if (els.btnForceRescanCurrent) {
+                els.btnForceRescanCurrent.addEventListener("click", () => {
+                    if (isAnalyzing || !activeResultItem) return;
+                    forcedRescanActive = true;
+                    isResultLocked = false;
+                    hideResultSheet();
+                    triggerScan("rescan");
+                });
+            }
+
+            if (els.btnOpenListFromResult) {
+                els.btnOpenListFromResult.addEventListener("click", openSavedAnswersModal);
+            }
+            if (els.btnSavedList) {
+                els.btnSavedList.addEventListener("click", openSavedAnswersModal);
+            }
+            if (els.btnCloseSavedModal) {
+                els.btnCloseSavedModal.addEventListener("click", closeSavedAnswersModal);
+            }
+            if (els.btnDoneSavedModal) {
+                els.btnDoneSavedModal.addEventListener("click", closeSavedAnswersModal);
+            }
+            if (els.savedAnswersModal) {
+                els.savedAnswersModal.addEventListener("click", e => {
+                    if (e.target === els.savedAnswersModal) closeSavedAnswersModal();
+                });
+            }
+
+            if (els.btnCopySummary) {
+                els.btnCopySummary.addEventListener("click", copySummaryToClipboard);
+            }
+
+            if (els.btnClearSaved) {
+                els.btnClearSaved.addEventListener("click", () => {
+                    savedAnswersMap = {};
+                    saveAnswersToStorage();
+                    updateSavedCounterUI();
+                    renderSavedAnswersModal();
+                    unlockForNextQuestion("Semua jawaban dihapus.");
+                    showToast("Semua jawaban dihapus.");
+                });
+            }
+
+            if (els.btnTorch) {
+                els.btnTorch.addEventListener("click", toggleTorch);
+            }
+
+            if (els.btnRestartCam) {
+                els.btnRestartCam.addEventListener("click", () => {
+                    startCamera();
+                });
+            }
+
+            if (els.btnUploadImage && els.fileUploadInput) {
+                els.btnUploadImage.addEventListener("click", () => els.fileUploadInput.click());
+                els.fileUploadInput.addEventListener("change", async () => {
+                    const file = els.fileUploadInput.files && els.fileUploadInput.files[0];
+                    els.fileUploadInput.value = "";
+                    if (!file) return;
+                    try {
+                        const bmp = await createImageBitmap(file);
+                        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+                        const cv = document.createElement("canvas");
+                        cv.width = Math.round(bmp.width * scale);
+                        cv.height = Math.round(bmp.height * scale);
+                        cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+                        const b64 = cv.toDataURL("image/jpeg", 0.85).split(",")[1];
+                        triggerScan("manual", b64);
+                    } catch (e) {
+                        showToast("Gagal membaca foto: " + (e.message || e), true);
+                    }
+                });
+            }
+
+            if (els.btnStartCameraFallback) {
+                els.btnStartCameraFallback.addEventListener("click", () => {
+                    startCamera();
+                });
+            }
+
+            document.addEventListener("visibilitychange", () => {
+                if (document.hidden) {
+                    if (monitorTimerId) {
+                        clearInterval(monitorTimerId);
+                        monitorTimerId = null;
+                    }
+                } else if (mediaStream) {
+                    resetMotionTracking();
+                    startMonitoringLoop();
+                }
+            });
+        }
+
+        window.addEventListener("DOMContentLoaded", () => {
+            syncModeUI();
+            updateSavedCounterUI();
+            bindEvents();
+            startCamera();
+        });
+    </script>
+</body>
+</html>
