@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SnapAnswer - Pemindai Soal Pilihan Ganda</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        html, body {
+            font-family: 'Inter', sans-serif;
+            background-color: #09090b;
+            color: #ffffff;
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+
+        #cameraFeed {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform-origin: center center;
+            transition: transform 0.15s ease-out;
+        }
+
+        @keyframes shutterFlash {
+            0% { opacity: 0.85; }
+            100% { opacity: 0; }
+        }
+
+        .flash-active {
+            animation: shutterFlash 0.28s ease-out forwards;
+        }
+
+        .custom-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.16);
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="bg-neutral-950 text-white select-none">
+
+    <!-- ========================================================= -->
+    <!-- LAYOUT 1: KAMERA LAYAR PENUH BERSIH                        -->
+    <!-- ========================================================= -->
+    <div id="cameraLayout" class="relative w-full h-full overflow-hidden bg-black">
+        <!-- Pratinjau Kamera Belakang -->
+        <video id="cameraFeed" autoplay playsinline muted></video>
+
+        <!-- Canvas Tersembunyi untuk Tangkap Layar -->
+        <canvas id="captureCanvas" class="hidden"></canvas>
+
+        <!-- Efek Kilatan Shutter -->
+        <div id="flashOverlay" class="pointer-events-none fixed inset-0 z-20 bg-white opacity-0"></div>
+
+        <!-- Area Ketuk Layar Penuh untuk Memotret -->
+        <div id="tapCaptureZone" class="fixed inset-0 z-10 cursor-pointer"></div>
+
+        <!-- Indikator Notifikasi Status Minimalis di Atas -->
+        <div class="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 max-w-[90vw]">
+            <div id="statusToast" class="hidden px-3.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-white/15 flex items-center gap-2 shadow-lg">
+                <span id="statusDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span id="statusText" class="text-xs font-medium text-white whitespace-nowrap">Siap</span>
+            </div>
+
+            <div id="lockBadge" class="hidden px-2.5 py-1.5 rounded-full bg-amber-500/20 backdrop-blur-md border border-amber-400/40 text-amber-300 flex items-center gap-1 shadow-lg">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"
+                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <span class="text-[11px] font-semibold">Terkunci</span>
+            </div>
+        </div>
+
+        <!-- Tombol Shutter Atas Kiri -->
+        <button id="shutterLeftBtn" type="button" aria-label="Ambil Gambar Kiri"
+            class="hidden fixed top-5 left-5 z-30 w-14 h-14 rounded-full bg-white/90 hover:bg-white active:scale-90 border-4 border-black/30 shadow-xl flex items-center justify-center transition">
+            <span class="w-9 h-9 rounded-full border-2 border-neutral-900"></span>
+        </button>
+
+        <!-- Tombol Shutter Atas Kanan -->
+        <button id="shutterRightBtn" type="button" aria-label="Ambil Gambar Kanan"
+            class="hidden fixed top-5 right-5 z-30 w-14 h-14 rounded-full bg-white/90 hover:bg-white active:scale-90 border-4 border-black/30 shadow-xl flex items-center justify-center transition">
+            <span class="w-9 h-9 rounded-full border-2 border-neutral-900"></span>
+        </button>
+
+        <!-- KONTROL BAWAH MINIMALIS -->
+        <!-- Kanan Bawah: Ikon Pengaturan & Tombol Daftar Jawaban -->
+        <div class="fixed bottom-5 right-5 z-30 flex items-center gap-2.5">
+            <!-- Tombol Ikon Pengaturan -->
+            <button id="openSettingsBtn" type="button" aria-label="Pengaturan"
+                class="w-11 h-11 rounded-full bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur-md border border-white/20 flex items-center justify-center text-white shadow-lg transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+            </button>
+
+            <!-- Tombol Beralih ke Layout Jawaban -->
+            <button id="openAnswersBtn" type="button"
+                class="h-11 px-4 rounded-full bg-black/65 hover:bg-black/80 active:scale-95 backdrop-blur-md border border-white/20 flex items-center gap-2 text-sm font-semibold text-white shadow-lg transition">
+                <span>Jawaban</span>
+                <span id="answerCountBadge" class="px-2 py-0.5 text-xs font-bold rounded-full bg-emerald-500 text-black">0</span>
+            </button>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- POPOVER / MODAL PENGATURAN                                -->
+        <!-- ========================================================= -->
+        <div id="settingsModal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+            <div class="w-full max-w-md bg-neutral-900 border border-white/15 rounded-3xl p-5 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto custom-scroll">
+                <!-- Header Pengaturan -->
+                <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                    <h2 class="text-base font-bold text-white flex items-center gap-2">
+                        <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                        </svg>
+                        Pengaturan Kamera
+                    </h2>
+                    <button id="closeSettingsBtn" type="button" class="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- 1. Pengaturan Zoom Kamera -->
+                <div class="space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-sm font-semibold text-white">Zoom Kamera</p>
+                            <p class="text-xs text-neutral-400">Aktifkan zoom & gestur cubit (1x–5x)</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input type="checkbox" id="toggleZoomSwitch" class="sr-only peer">
+                            <div class="w-11 h-6 bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                        </label>
+                    </div>
+
+                    <!-- Pilihan Preset Zoom 1x / 2x / 3x di dalam Pengaturan -->
+                    <div id="zoomSubOptions" class="hidden bg-black/40 p-3 rounded-2xl border border-white/10 space-y-1.5">
+                        <div class="flex items-center justify-between">
+                            <label class="text-xs font-medium text-neutral-300">Tingkat Zoom</label>
+                            <span id="zoomBadge" class="text-[11px] font-mono text-emerald-300 hidden">1.0x</span>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" data-zoom="1" class="zoom-preset py-2 px-2 rounded-xl text-xs font-semibold bg-emerald-500 text-black transition">1x</button>
+                            <button type="button" data-zoom="2" class="zoom-preset py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition">2x</button>
+                            <button type="button" data-zoom="3" class="zoom-preset py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition">3x</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. Pengaturan Tombol Shutter Kamera -->
+                <div class="space-y-3 border-t border-white/10 pt-4">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-sm font-semibold text-white">Tombol Shutter Kamera</p>
+                            <p class="text-xs text-neutral-400">Tombol rana fisik di layar atas</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input type="checkbox" id="toggleShutterSwitch" class="sr-only peer">
+                            <div class="w-11 h-6 bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                        </label>
+                    </div>
+
+                    <!-- Sub-pengaturan Shutter (Muncul jika shutter diaktifkan) -->
+                    <div id="shutterSubOptions" class="hidden space-y-3 bg-black/40 p-3.5 rounded-2xl border border-white/10">
+                        <!-- Pemilihan Posisi Tombol Shutter -->
+                        <div class="space-y-1.5">
+                            <label class="text-xs font-medium text-neutral-300 block">Posisi Tombol Shutter</label>
+                            <div class="grid grid-cols-3 gap-2">
+                                <button type="button" data-pos="left" class="shutter-pos-btn py-2 px-2 rounded-xl text-xs font-semibold bg-emerald-500 text-black transition">
+                                    Atas Kiri
+                                </button>
+                                <button type="button" data-pos="right" class="shutter-pos-btn py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition">
+                                    Atas Kanan
+                                </button>
+                                <button type="button" data-pos="both" class="shutter-pos-btn py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition">
+                                    Keduanya
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Pemilihan Ukuran Tombol Shutter -->
+                        <div class="space-y-1.5">
+                            <label class="text-xs font-medium text-neutral-300 block">Ukuran Tombol Shutter</label>
+                            <div class="grid grid-cols-3 gap-2">
+                                <button type="button" data-size="sm" class="shutter-size-btn py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition">
+                                    Kecil
+                                </button>
+                                <button type="button" data-size="md" class="shutter-size-btn py-2 px-2 rounded-xl text-xs font-semibold bg-emerald-500 text-black transition">
+                                    Sedang
+                                </button>
+                                <button type="button" data-size="lg" class="shutter-size-btn py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition">
+                                    Besar
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. Kunci Sentuhan Layar -->
+                <div class="space-y-2 border-t border-white/10 pt-4">
+                    <div class="flex items-center justify-between">
+                        <div class="pr-3">
+                            <p class="text-sm font-semibold text-white">Kunci Sentuhan Layar</p>
+                            <p class="text-xs text-neutral-400">Nonaktifkan ketuk layar; hanya tombol shutter, jawaban & pengaturan yang aktif</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                            <input type="checkbox" id="toggleLockScreenSwitch" class="sr-only peer">
+                            <div class="w-11 h-6 bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 4. Mode Layar Penuh (Fullscreen) -->
+                <div class="space-y-2 border-t border-white/10 pt-4">
+                    <div class="flex items-center justify-between">
+                        <div class="pr-3">
+                            <p class="text-sm font-semibold text-white">Mode Layar Penuh</p>
+                            <p class="text-xs text-neutral-400">Sembunyikan bilah browser HP saat memotret soal</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                            <input type="checkbox" id="toggleFullscreenSwitch" class="sr-only peer">
+                            <div class="w-11 h-6 bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Tombol Selesai -->
+                <button id="doneSettingsBtn" type="button" class="w-full py-2.5 rounded-2xl bg-white text-black font-bold text-sm hover:bg-neutral-200 active:scale-[0.99] transition">
+                    Terapkan & Tutup
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- LAYOUT 2: DAFTAR JAWABAN TERPISAH                         -->
+    <!-- ========================================================= -->
+    <div id="answersLayout" class="hidden fixed inset-0 z-40 bg-neutral-950 flex flex-col">
+        <!-- Header Layout Jawaban -->
+        <div class="flex items-center justify-between px-5 py-4 bg-neutral-900/90 border-b border-white/10 backdrop-blur-md">
+            <button id="backToCameraBtn" type="button"
+                class="px-4 py-2 rounded-full bg-white text-black text-xs font-bold flex items-center gap-1.5 hover:bg-neutral-200 active:scale-95 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7" />
+                </svg>
+                <span>Kamera</span>
+            </button>
+
+            <h1 class="text-sm font-bold tracking-wide text-white">Hasil Jawaban</h1>
+
+            <button id="clearAnswersBtn" type="button"
+                class="px-3.5 py-2 rounded-full bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 text-xs font-semibold active:scale-95 transition">
+                Hapus
+            </button>
+        </div>
+
+        <!-- Kontainer Daftar Jawaban -->
+        <div id="answersListContainer" class="flex-1 overflow-y-auto custom-scroll p-4 space-y-2.5">
+            <!-- Keadaan Kosong -->
+            <div id="emptyAnswersState" class="h-full flex flex-col items-center justify-center text-center px-6 text-neutral-500">
+                <svg class="w-12 h-12 mb-3 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                        d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                <p class="text-sm font-medium text-neutral-400">Belum ada jawaban tersimpan</p>
+                <p class="text-xs mt-1">Kembali ke kamera dan potret soal di layar laptop Anda.</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // =========================================================================
+        // KONFIGURASI GEMINI API
+        // =========================================================================
+        const apiKey = "AQ.Ab8RN6IOmnmlXbVgIzX1b8z8-nG7PypjW1KA-GRZuImqRgI4nA";
+        const GEMINI_MODEL = "gemini-3-flash-preview";
+
+        // =========================================================================
+        // ELEMEN DOM
+        // =========================================================================
+        const cameraLayout = document.getElementById('cameraLayout');
+        const answersLayout = document.getElementById('answersLayout');
+        const videoEl = document.getElementById('cameraFeed');
+        const canvasEl = document.getElementById('captureCanvas');
+        const flashOverlay = document.getElementById('flashOverlay');
+        const tapCaptureZone = document.getElementById('tapCaptureZone');
+
+        // Toast Status
+        const statusToast = document.getElementById('statusToast');
+        const statusDot = document.getElementById('statusDot');
+        const statusText = document.getElementById('statusText');
+        const lockBadge = document.getElementById('lockBadge');
+
+        // Tombol Shutter & Kontrol Bawah
+        const shutterLeftBtn = document.getElementById('shutterLeftBtn');
+        const shutterRightBtn = document.getElementById('shutterRightBtn');
+        const zoomSubOptions = document.getElementById('zoomSubOptions');
+        const zoomPresetBtns = document.querySelectorAll('.zoom-preset');
+        const zoomBadge = document.getElementById('zoomBadge');
+
+        const openSettingsBtn = document.getElementById('openSettingsBtn');
+        const openAnswersBtn = document.getElementById('openAnswersBtn');
+        const answerCountBadge = document.getElementById('answerCountBadge');
+
+        // Modal Pengaturan
+        const settingsModal = document.getElementById('settingsModal');
+        const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+        const doneSettingsBtn = document.getElementById('doneSettingsBtn');
+        const toggleZoomSwitch = document.getElementById('toggleZoomSwitch');
+        const toggleShutterSwitch = document.getElementById('toggleShutterSwitch');
+        const shutterSubOptions = document.getElementById('shutterSubOptions');
+        const shutterPosBtns = document.querySelectorAll('.shutter-pos-btn');
+        const shutterSizeBtns = document.querySelectorAll('.shutter-size-btn');
+        const toggleLockScreenSwitch = document.getElementById('toggleLockScreenSwitch');
+        const toggleFullscreenSwitch = document.getElementById('toggleFullscreenSwitch');
+
+        // Layout Jawaban
+        const backToCameraBtn = document.getElementById('backToCameraBtn');
+        const clearAnswersBtn = document.getElementById('clearAnswersBtn');
+        const answersListContainer = document.getElementById('answersListContainer');
+        const emptyAnswersState = document.getElementById('emptyAnswersState');
+
+        // =========================================================================
+        // STATE APLIKASI
+        // =========================================================================
+        let currentStream = null;
+        let isProcessing = false;
+        let toastTimeout = null;
+        let isVirtualFullscreen = false;
+
+        // State Pengaturan
+        let isZoomEnabled = false;
+        let currentZoom = 1;
+        let savedZoomLevel = 1;
+        let supportsHardwareZoom = false;
+        let hwZoomMin = 1;
+        let hwZoomMax = 5;
+
+        let isShutterEnabled = false;
+        let shutterPosition = 'left'; // 'left' | 'right' | 'both'
+        let shutterSize = 'md';       // 'sm' | 'md' | 'lg'
+        let isScreenLocked = false;
+
+        // State Riwayat Jawaban & Pencegahan Duplikat
+        let savedAnswers = [];
+        let seenQuestionFingerprints = new Set();
+        let seenQuestionNumbers = new Set();
+
+        // State Pinch-to-Zoom
+        let initialPinchDistance = null;
+        let initialPinchZoom = 1;
+
+        // =========================================================================
+        // INISIALISASI KAMERA BELAKANG RESOLUSI TINGGI
+        // =========================================================================
+        async function initCamera() {
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    showToast("Browser tidak mendukung akses kamera", "error", 4000);
+                    return;
+                }
+
+                if (currentStream) {
+                    currentStream.getTracks().forEach(track => track.stop());
+                }
+
+                const constraints = {
+                    audio: false,
+                    video: {
+                        facingMode: { ideal: "environment" },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                };
+
+                currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+                videoEl.srcObject = currentStream;
+
+                const track = currentStream.getVideoTracks()[0];
+                if (track && typeof track.getCapabilities === 'function') {
+                    const caps = track.getCapabilities();
+                    if (caps.zoom) {
+                        supportsHardwareZoom = true;
+                        hwZoomMin = caps.zoom.min || 1;
+                        hwZoomMax = Math.min(caps.zoom.max || 5, 5);
+                    }
+                }
+
+                if (isZoomEnabled) {
+                    setZoomLevel(savedZoomLevel);
+                }
+            } catch (err) {
+                showToast("Gagal mengakses kamera. Izinkan akses kamera.", "error", 4000);
+            }
+        }
+
+        // =========================================================================
+        // MEDIA SESSION UNLOCK (DUKUNGAN TOMBOL VOLUME / BLUETOOTH SHUTTER)
+        // =========================================================================
+        let mediaUnlocked = false;
+        function unlockMediaSession() {
+            if (mediaUnlocked) return;
+            mediaUnlocked = true;
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) {
+                    const ctx = new AudioCtx();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    gain.gain.value = 0.0001;
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start();
+                }
+                if ('mediaSession' in navigator) {
+                    navigator.mediaSession.setActionHandler('play', () => triggerCapture());
+                    navigator.mediaSession.setActionHandler('pause', () => triggerCapture());
+                    navigator.mediaSession.setActionHandler('nexttrack', () => triggerCapture());
+                    navigator.mediaSession.setActionHandler('previoustrack', () => triggerCapture());
+                }
+            } catch (e) {
+                // Abaikan jika browser membatasi
+            }
+        }
+
+        // =========================================================================
+        // FUNGSI TOAST NOTIFIKASI MINIMALIS
+        // =========================================================================
+        function showToast(message, type = "info", duration = 2200) {
+            clearTimeout(toastTimeout);
+            statusText.textContent = message;
+
+            statusDot.className = "w-2 h-2 rounded-full ";
+            if (type === "loading") {
+                statusDot.className += "bg-sky-400 animate-ping";
+            } else if (type === "success") {
+                statusDot.className += "bg-emerald-400";
+            } else if (type === "warning") {
+                statusDot.className += "bg-amber-400";
+            } else {
+                statusDot.className += "bg-red-400";
+            }
+
+            statusToast.classList.remove('hidden');
+
+            if (duration > 0) {
+                toastTimeout = setTimeout(() => {
+                    statusToast.classList.add('hidden');
+                }, duration);
+            }
+        }
+
+        // =========================================================================
+        // KONTROL ZOOM KAMERA (PERSISTEN & HARDWARE/DIGITAL)
+        // =========================================================================
+        function setZoomLevel(level, persistSelection = true) {
+            const clamped = Math.max(1, Math.min(5, Number(level)));
+            currentZoom = clamped;
+            if (persistSelection) {
+                savedZoomLevel = clamped;
+            }
+
+            zoomPresetBtns.forEach(btn => {
+                const z = Number(btn.dataset.zoom);
+                if (Math.abs(clamped - z) < 0.15) {
+                    btn.className = "zoom-preset py-2 px-2 rounded-xl text-xs font-semibold bg-emerald-500 text-black transition";
+                } else {
+                    btn.className = "zoom-preset py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition";
+                }
+            });
+
+            if (![1, 2, 3].includes(Number(clamped.toFixed(1)))) {
+                zoomBadge.textContent = `${clamped.toFixed(1)}x`;
+                zoomBadge.classList.remove('hidden');
+            } else {
+                zoomBadge.classList.add('hidden');
+            }
+
+            if (!isZoomEnabled) return;
+
+            if (supportsHardwareZoom && currentStream) {
+                const track = currentStream.getVideoTracks()[0];
+                const targetHwZoom = Math.min(hwZoomMax, Math.max(hwZoomMin, clamped));
+                track.applyConstraints({ advanced: [{ zoom: targetHwZoom }] })
+                    .then(() => {
+                        videoEl.style.transform = 'scale(1)';
+                    })
+                    .catch(() => {
+                        videoEl.style.transform = `scale(${clamped})`;
+                    });
+            } else {
+                videoEl.style.transform = `scale(${clamped})`;
+            }
+        }
+
+        zoomPresetBtns.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                setZoomLevel(Number(btn.dataset.zoom));
+            });
+        });
+
+        tapCaptureZone.addEventListener('touchstart', (e) => {
+            unlockMediaSession();
+            if (isScreenLocked) return;
+            if (e.touches.length === 2 && isZoomEnabled) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                initialPinchDistance = Math.hypot(dx, dy);
+                initialPinchZoom = currentZoom;
+            }
+        }, { passive: true });
+
+        tapCaptureZone.addEventListener('touchmove', (e) => {
+            if (isScreenLocked) return;
+            if (e.touches.length === 2 && isZoomEnabled && initialPinchDistance) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.hypot(dx, dy);
+                const scaleFactor = dist / initialPinchDistance;
+                setZoomLevel(initialPinchZoom * scaleFactor);
+            }
+        }, { passive: true });
+
+        tapCaptureZone.addEventListener('touchend', () => {
+            initialPinchDistance = null;
+        });
+
+        // =========================================================================
+        // PENGATURAN TOMBOL SHUTTER & KUNCI LAYAR
+        // =========================================================================
+        function updateShutterUI() {
+            const sizeClasses = {
+                sm: ['w-12', 'h-12'],
+                md: ['w-14', 'h-14'],
+                lg: ['w-16', 'h-16']
+            };
+
+            [shutterLeftBtn, shutterRightBtn].forEach(btn => {
+                btn.classList.remove('w-12', 'h-12', 'w-14', 'h-14', 'w-16', 'h-16');
+                btn.classList.add(...sizeClasses[shutterSize]);
+            });
+
+            if (!isShutterEnabled) {
+                shutterLeftBtn.classList.add('hidden');
+                shutterRightBtn.classList.add('hidden');
+            } else {
+                shutterLeftBtn.classList.toggle('hidden', shutterPosition === 'right');
+                shutterRightBtn.classList.toggle('hidden', shutterPosition === 'left');
+            }
+
+            shutterPosBtns.forEach(btn => {
+                const active = btn.dataset.pos === shutterPosition;
+                btn.className = active
+                    ? "shutter-pos-btn py-2 px-2 rounded-xl text-xs font-semibold bg-emerald-500 text-black transition"
+                    : "shutter-pos-btn py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition";
+            });
+
+            shutterSizeBtns.forEach(btn => {
+                const active = btn.dataset.size === shutterSize;
+                btn.className = active
+                    ? "shutter-size-btn py-2 px-2 rounded-xl text-xs font-semibold bg-emerald-500 text-black transition"
+                    : "shutter-size-btn py-2 px-2 rounded-xl text-xs font-semibold bg-neutral-800 text-neutral-300 hover:bg-neutral-700 transition";
+            });
+        }
+
+        toggleZoomSwitch.addEventListener('change', (e) => {
+            isZoomEnabled = e.target.checked;
+            zoomSubOptions.classList.toggle('hidden', !isZoomEnabled);
+            if (isZoomEnabled) {
+                setZoomLevel(savedZoomLevel);
+            } else {
+                currentZoom = 1;
+                videoEl.style.transform = 'scale(1)';
+                if (currentStream) {
+                    const track = currentStream.getVideoTracks()[0];
+                    if (track && typeof track.getCapabilities === 'function') {
+                        const caps = track.getCapabilities();
+                        if (caps.zoom) {
+                            track.applyConstraints({ advanced: [{ zoom: caps.zoom.min || 1 }] }).catch(() => {});
+                        }
+                    }
+                }
+            }
+        });
+
+        toggleShutterSwitch.addEventListener('change', (e) => {
+            isShutterEnabled = e.target.checked;
+            shutterSubOptions.classList.toggle('hidden', !isShutterEnabled);
+            updateShutterUI();
+        });
+
+        shutterPosBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                shutterPosition = btn.dataset.pos;
+                updateShutterUI();
+            });
+        });
+
+        shutterSizeBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                shutterSize = btn.dataset.size;
+                updateShutterUI();
+            });
+        });
+
+        toggleLockScreenSwitch.addEventListener('change', (e) => {
+            isScreenLocked = e.target.checked;
+            lockBadge.classList.toggle('hidden', !isScreenLocked);
+            if (isScreenLocked) {
+                tapCaptureZone.classList.remove('cursor-pointer');
+                tapCaptureZone.classList.add('cursor-default');
+            } else {
+                tapCaptureZone.classList.add('cursor-pointer');
+                tapCaptureZone.classList.remove('cursor-default');
+            }
+        });
+
+        // =========================================================================
+        // KONTROL MODE LAYAR PENUH (FULLSCREEN API + FALLBACK VIRTUAL)
+        // =========================================================================
+        function isNativeFullscreenActive() {
+            return Boolean(
+                document.fullscreenElement ||
+                document.webkitFullscreenElement ||
+                document.mozFullScreenElement ||
+                document.msFullscreenElement
+            );
+        }
+
+        function isFullscreenActive() {
+            return isNativeFullscreenActive() || isVirtualFullscreen;
+        }
+
+        function applyVirtualFullscreen(enable) {
+            isVirtualFullscreen = Boolean(enable);
+            document.documentElement.classList.toggle('fixed', isVirtualFullscreen);
+            document.documentElement.classList.toggle('inset-0', isVirtualFullscreen);
+            document.documentElement.classList.toggle('w-screen', isVirtualFullscreen);
+            document.documentElement.classList.toggle('h-screen', isVirtualFullscreen);
+            document.body.classList.toggle('w-screen', isVirtualFullscreen);
+            document.body.classList.toggle('h-screen', isVirtualFullscreen);
+        }
+
+        function syncFullscreenSwitch() {
+            if (!isNativeFullscreenActive() && !isVirtualFullscreen) {
+                isVirtualFullscreen = false;
+            }
+            if (toggleFullscreenSwitch) {
+                toggleFullscreenSwitch.checked = isFullscreenActive();
+            }
+        }
+
+        async function setFullscreenState(enable) {
+            try {
+                if (enable) {
+                    if (!isNativeFullscreenActive()) {
+                        const candidates = [
+                            cameraLayout,
+                            document.documentElement,
+                            document.body
+                        ].filter(Boolean);
+
+                        let nativeSuccess = false;
+                        for (const target of candidates) {
+                            try {
+                                if (target.requestFullscreen) {
+                                    await target.requestFullscreen();
+                                    nativeSuccess = true;
+                                    break;
+                                } else if (target.webkitRequestFullscreen) {
+                                    await target.webkitRequestFullscreen();
+                                    nativeSuccess = true;
+                                    break;
+                                } else if (target.mozRequestFullScreen) {
+                                    await target.mozRequestFullScreen();
+                                    nativeSuccess = true;
+                                    break;
+                                } else if (target.msRequestFullscreen) {
+                                    await target.msRequestFullscreen();
+                                    nativeSuccess = true;
+                                    break;
+                                }
+                            } catch (_) {
+                                // Coba kandidat berikutnya
+                            }
+                        }
+
+                        applyVirtualFullscreen(true);
+                        if (!nativeSuccess) {
+                            showToast("Mode layar penuh aktif (tampilan diperluas)", "info", 2200);
+                        }
+                    } else {
+                        applyVirtualFullscreen(true);
+                    }
+                } else {
+                    if (isNativeFullscreenActive()) {
+                        if (document.exitFullscreen) {
+                            await document.exitFullscreen();
+                        } else if (document.webkitExitFullscreen) {
+                            await document.webkitExitFullscreen();
+                        } else if (document.mozCancelFullScreen) {
+                            await document.mozCancelFullScreen();
+                        } else if (document.msExitFullscreen) {
+                            await document.msExitFullscreen();
+                        }
+                    }
+                    applyVirtualFullscreen(false);
+                }
+            } catch (err) {
+                applyVirtualFullscreen(Boolean(enable));
+                if (enable) {
+                    showToast("Mode layar penuh aktif (tampilan diperluas)", "info", 2200);
+                }
+            } finally {
+                syncFullscreenSwitch();
+            }
+        }
+
+        if (toggleFullscreenSwitch) {
+            toggleFullscreenSwitch.addEventListener('change', (e) => {
+                setFullscreenState(e.target.checked);
+            });
+        }
+
+        ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(evtName => {
+            document.addEventListener(evtName, () => {
+                if (!isNativeFullscreenActive()) {
+                    applyVirtualFullscreen(false);
+                } else {
+                    isVirtualFullscreen = true;
+                }
+                syncFullscreenSwitch();
+            });
+        });
+
+        openSettingsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            unlockMediaSession();
+            syncFullscreenSwitch();
+            settingsModal.classList.remove('hidden');
+        });
+
+        function closeSettings() {
+            settingsModal.classList.add('hidden');
+        }
+        closeSettingsBtn.addEventListener('click', closeSettings);
+        doneSettingsBtn.addEventListener('click', closeSettings);
+        settingsModal.addEventListener('click', (e) => {
+            if (e.target === settingsModal) closeSettings();
+        });
+
+        // =========================================================================
+        // PEMICU PENGAMBILAN GAMBAR (SENTUH LAYAR, SHUTTER, VOLUME/KEYBOARD)
+        // =========================================================================
+        tapCaptureZone.addEventListener('click', () => {
+            unlockMediaSession();
+            if (isScreenLocked) return;
+            triggerCapture();
+        });
+
+        shutterLeftBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            unlockMediaSession();
+            triggerCapture();
+        });
+
+        shutterRightBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            unlockMediaSession();
+            triggerCapture();
+        });
+
+        window.addEventListener('keydown', (e) => {
+            const triggerKeys = ['AudioVolumeUp', 'VolumeUp', 'AudioVolumeDown', 'VolumeDown', 'Enter', ' '];
+            if (triggerKeys.includes(e.key) || triggerKeys.includes(e.code)) {
+                if (answersLayout.classList.contains('hidden') && settingsModal.classList.contains('hidden')) {
+                    e.preventDefault();
+                    triggerCapture();
+                }
+            }
+        });
+
+        // =========================================================================
+        // MENANGKAP FRAME VIDEO (DENGAN DIGITAL ZOOM CROP UNTUK JARAK JAUH)
+        // =========================================================================
+        function captureFrameBase64() {
+            if (!videoEl.videoWidth || !videoEl.videoHeight) return null;
+
+            const vw = videoEl.videoWidth;
+            const vh = videoEl.videoHeight;
+
+            const activeZoom = isZoomEnabled ? currentZoom : 1;
+            const effectiveZoom = supportsHardwareZoom ? 1 : activeZoom;
+            const cropW = vw / effectiveZoom;
+            const cropH = vh / effectiveZoom;
+            const cropX = (vw - cropW) / 2;
+            const cropY = (vh - cropH) / 2;
+
+            const maxDim = 1920;
+            let targetW = cropW;
+            let targetH = cropH;
+            if (targetW > maxDim || targetH > maxDim) {
+                const ratio = Math.min(maxDim / targetW, maxDim / targetH);
+                targetW = Math.round(targetW * ratio);
+                targetH = Math.round(targetH * ratio);
+            }
+
+            canvasEl.width = targetW;
+            canvasEl.height = targetH;
+
+            const ctx = canvasEl.getContext('2d');
+            ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, targetW, targetH);
+
+            const dataUrl = canvasEl.toDataURL('image/jpeg', 0.92);
+            return dataUrl.split(',')[1];
+        }
+
+        // =========================================================================
+        // PROSES ANALISIS SOAL KE GEMINI API (JSON TERSTRUKTUR + ANTI DUPLIKAT)
+        // =========================================================================
+        async function triggerCapture() {
+            if (isProcessing) return;
+
+            const base64Image = captureFrameBase64();
+            if (!base64Image) {
+                showToast("Kamera belum siap", "warning", 1800);
+                return;
+            }
+
+            flashOverlay.classList.remove('flash-active');
+            void flashOverlay.offsetWidth;
+            flashOverlay.classList.add('flash-active');
+
+            isProcessing = true;
+            showToast("Menganalisis soal...", "loading", 0);
+
+            try {
+                const resultData = await analyzeQuestionImage(base64Image);
+
+                if (!resultData || !resultData.isQuestionFound || !resultData.answerLetter) {
+                    showToast("Soal tidak terbaca, arahkan lebih jelas", "warning", 2500);
+                    isProcessing = false;
+                    return;
+                }
+
+                const cleanNum = (resultData.questionNumber || "").toString().replace(/[^0-9a-zA-Z]/g, '').trim();
+                const cleanFingerprint = (resultData.questionFingerprint || "")
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, '')
+                    .slice(0, 45);
+
+                const isDuplicateNumber = cleanNum !== "" && seenQuestionNumbers.has(cleanNum);
+                const isDuplicateText = cleanFingerprint.length >= 12 && seenQuestionFingerprints.has(cleanFingerprint);
+
+                if (isDuplicateNumber || isDuplicateText) {
+                    const labelInfo = cleanNum ? `No. ${cleanNum}` : "Soal ini";
+                    showToast(`${labelInfo} sudah dijawab`, "warning", 2500);
+                    isProcessing = false;
+                    return;
+                }
+
+                if (cleanNum) seenQuestionNumbers.add(cleanNum);
+                if (cleanFingerprint.length >= 12) seenQuestionFingerprints.add(cleanFingerprint);
+
+                const displayNum = cleanNum || String(savedAnswers.length + 1);
+                const letter = resultData.answerLetter.toUpperCase().trim();
+                const text = (resultData.answerText || "").trim();
+
+                savedAnswers.push({
+                    displayNum,
+                    letter,
+                    text
+                });
+
+                renderAnswersList();
+                showToast(`Tersimpan: ${displayNum}. ${letter}`, "success", 2200);
+            } catch (err) {
+                showToast("Gagal memproses soal, coba lagi", "error", 2500);
+            } finally {
+                isProcessing = false;
+            }
+        }
+
+        async function analyzeQuestionImage(base64Data) {
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+
+            const promptText = `Perhatikan gambar layar ini yang berisi soal pilihan ganda.
+Tugasmu:
+1. Tentukan apakah ada soal pilihan ganda yang terbaca jelas.
+2. Ekstrak nomor soal jika terlihat di layar (hanya angka/nomornya, kosongkan jika tidak terlihat).
+3. Buat ringkasan teks inti pertanyaan (sekitar 5-8 kata pertama dari soal) untuk identifikasi duplikat.
+4. Jawab soal tersebut dengan akurat, berikan huruf pilihan jawaban yang benar (A, B, C, D, atau E) beserta kalimat teks pilihan jawaban tersebut secara lengkap.`;
+
+            const payload = {
+                contents: [
+                    {
+                        role: "user",
+                        parts: [
+                            { text: promptText },
+                            {
+                                inlineData: {
+                                    mimeType: "image/jpeg",
+                                    data: base64Data
+                                }
+                            }
+                        ]
+                    }
+                ],
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            isQuestionFound: { type: "BOOLEAN" },
+                            questionNumber: { type: "STRING" },
+                            questionFingerprint: { type: "STRING" },
+                            answerLetter: { type: "STRING" },
+                            answerText: { type: "STRING" }
+                        },
+                        required: ["isQuestionFound", "questionNumber", "questionFingerprint", "answerLetter", "answerText"]
+                    }
+                }
+            };
+
+            const delays = [1000, 2000, 4000];
+            for (let attempt = 0; attempt <= delays.length; attempt++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}`);
+                    }
+
+                    const json = await response.json();
+                    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!rawText) throw new Error("Empty response");
+                    return JSON.parse(rawText);
+                } catch (err) {
+                    if (attempt < delays.length) {
+                        await new Promise(res => setTimeout(res, delays[attempt]));
+                    } else {
+                        throw err;
+                    }
+                }
+            }
+        }
+
+        // =========================================================================
+        // RENDER & NAVIGASI LAYOUT DAFTAR JAWABAN
+        // =========================================================================
+        function renderAnswersList() {
+            answerCountBadge.textContent = savedAnswers.length;
+
+            if (savedAnswers.length === 0) {
+                emptyAnswersState.classList.remove('hidden');
+                Array.from(answersListContainer.children).forEach(child => {
+                    if (child.id !== 'emptyAnswersState') child.remove();
+                });
+                return;
+            }
+
+            emptyAnswersState.classList.add('hidden');
+            Array.from(answersListContainer.children).forEach(child => {
+                if (child.id !== 'emptyAnswersState') child.remove();
+            });
+
+            savedAnswers.forEach((item) => {
+                const card = document.createElement('div');
+                card.className = "p-3.5 rounded-2xl bg-neutral-900 border border-white/10 flex items-start gap-3 shadow-sm";
+
+                const badge = document.createElement('div');
+                badge.className = "shrink-0 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-extrabold text-sm";
+                badge.textContent = `${item.displayNum}. ${item.letter}`;
+
+                const desc = document.createElement('p');
+                desc.className = "text-sm text-neutral-100 leading-relaxed pt-0.5 break-words";
+                desc.textContent = item.text || "(Teks jawaban tidak terbaca)";
+
+                card.appendChild(badge);
+                card.appendChild(desc);
+                answersListContainer.appendChild(card);
+            });
+        }
+
+        openAnswersBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            answersLayout.classList.remove('hidden');
+        });
+
+        backToCameraBtn.addEventListener('click', () => {
+            answersLayout.classList.add('hidden');
+        });
+
+        if (clearAnswersBtn) {
+            clearAnswersBtn.addEventListener('click', () => {
+                savedAnswers = [];
+                seenQuestionNumbers.clear();
+                seenQuestionFingerprints.clear();
+                renderAnswersList();
+            });
+        }
+
+        window.addEventListener('load', () => {
+            initCamera();
+            updateShutterUI();
+            renderAnswersList();
+            syncFullscreenSwitch();
+        });
+    </script>
+</body>
+</html>
